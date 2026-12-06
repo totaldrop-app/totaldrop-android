@@ -1,14 +1,11 @@
 # SPDX-FileCopyrightText: 2026 The TotalDrop Contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Dedicated sub-platform x CPU cloud packaging & Sigstore provenance workflow
+# Dedicated sub-platform x CPU recipe & deterministic staging verification workflow
 # for `android-split-apk-armeabi-v7a` (`totaldrop-android`, ADR 0020).
 name: Package (split-apk / armeabi-v7a)
 
 on:
-  push:
-    tags:
-      - "android-split-apk-armeabi-v7a-v*"
   pull_request:
     paths:
       - "subplatforms/split-apk/armeabi-v7a/**"
@@ -26,10 +23,9 @@ jobs:
   package:
     name: Build & Verify (split-apk / armeabi-v7a)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
-      id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,15 +47,12 @@ jobs:
           sh subplatforms/split-apk/armeabi-v7a/build.sh --package-staged "$stage_dir" "$out_dir"
           sh subplatforms/split-apk/armeabi-v7a/verify.sh "$out_dir"
       - name: Upload sub-platform artifact & SHA256SUMS
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-split-apk-armeabi-v7a
           path: |
             ${{ runner.temp }}/dist-split-apk-armeabi-v7a/totaldrop-android-0.3.0-beta.6-armeabi-v7a.apk
             ${{ runner.temp }}/dist-split-apk-armeabi-v7a/SHA256SUMS
           if-no-files-found: error
-      - name: Attest Sigstore OIDC build provenance on release tags
-        if: startsWith(github.ref, 'refs/tags/android-split-apk-armeabi-v7a-v')
-        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v2.4.0
-        with:
-          subject-path: ${{ runner.temp }}/dist-split-apk-armeabi-v7a/totaldrop-android-0.3.0-beta.6-armeabi-v7a.apk
+      # Real compiled & signed release artifacts receive Sigstore OIDC build provenance
+      # exclusively in release workflows producing compiled binaries (never on metadata dry-runs).
