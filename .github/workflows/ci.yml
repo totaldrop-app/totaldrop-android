@@ -232,7 +232,7 @@ jobs:
         run: gradle --no-daemon testDebugUnitTest assembleDebug
       - name: Verify merged TV manifest and backup exclusion
         run: |
-          merged="build/intermediates/merged_manifests/debug/processDebugManifest/AndroidManifest.xml"
+          merged=$(find build/intermediates/merged_manifests/debug -maxdepth 2 -name AndroidManifest.xml | head -n 1)
           [ -f "$merged" ] || { echo "Missing merged manifest: $merged" >&2; exit 1; }
           grep -q 'android.software.leanback' "$merged"
           grep -q 'dataExtractionRules' "$merged"
