@@ -71,7 +71,7 @@ enum class TvErrorKind {
 data class TvTransferError(
     val kind: TvErrorKind,
     val detail: String,
-    val cause: String = "",
+    val errorCause: String = "",
 ) : Exception(detail)
 
 data class TvTransferSummary(
@@ -311,7 +311,7 @@ internal object TvBridgeJson {
     private fun parseError(obj: JSONObject): TvTransferError = TvTransferError(
         kind = TvErrorKind.fromWire(obj.optString("kind")),
         detail = obj.optString("detail", ""),
-        cause = obj.optString("cause", ""),
+        errorCause = obj.optString("cause", ""),
     )
 
     private inline fun <T> parseEnvelope(json: String, decodeOk: (JSONObject) -> T): Result<T> =

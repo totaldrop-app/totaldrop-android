@@ -67,7 +67,7 @@ class TvFloorPercentAndBridgeTest {
         val err = errRes.exceptionOrNull() as? TvTransferError
         assertNotNull(err)
         assertEquals(TvErrorKind.CodeExpired, err?.kind)
-        assertEquals("TimedOut", err?.cause)
+        assertEquals("TimedOut", err?.errorCause)
 
         val finished = TvBridgeJson.parseEvent(
             """{"kind":"Finished","words":[],"done":0,"total":0,"summary":{"filesOk":1,"filesFailed":0,"bytes":512,"saved":["/tmp/a.txt"],"text":null}}""",
