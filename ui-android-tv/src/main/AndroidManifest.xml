@@ -35,6 +35,7 @@
         android:banner="@drawable/tv_banner"
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 

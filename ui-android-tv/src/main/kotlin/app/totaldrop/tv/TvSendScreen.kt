@@ -41,7 +41,11 @@ import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Surface
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 private enum class TvSendStage {
@@ -78,6 +82,7 @@ fun TvSendScreen(
     val selectedPaths = remember { mutableStateListOf<String>() }
 
     var activeStopper by remember { mutableStateOf<TvStopperHandle?>(null) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
     var session by remember { mutableStateOf<TvSendSession?>(null) }
     var verificationWords by remember { mutableStateOf<List<String>>(emptyList()) }
     var bytesDone by remember { mutableLongStateOf(0L) }
@@ -91,17 +96,29 @@ fun TvSendScreen(
             .orEmpty()
     }
 
+    fun stopActiveTransfer() {
+        val stopper = activeStopper
+        val job = activeJob
+        activeStopper = null
+        activeJob = null
+        stopper?.stop()
+        if (job != null && job.isActive) {
+            // The running coroutine owns stopper.close() inside its NonCancellable finally
+            // block so native calls never observe a prematurely disposed handle.
+            job.cancel()
+        } else {
+            stopper?.close()
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
-            activeStopper?.stop()
-            activeStopper?.close()
+            stopActiveTransfer()
         }
     }
 
     fun resetToPicking() {
-        activeStopper?.stop()
-        activeStopper?.close()
-        activeStopper = null
+        stopActiveTransfer()
         session = null
         verificationWords = emptyList()
         bytesDone = 0L
@@ -112,63 +129,83 @@ fun TvSendScreen(
     }
 
     fun beginSend() {
+        stopActiveTransfer()
         val stopper = bridge.newStopper()
-        activeStopper?.close()
         activeStopper = stopper
         stage = TvSendStage.Preparing
-        scope.launch {
-            val preparedResult = if (sendTextMode) {
-                bridge.prepareSendText(
-                    server = serverUrl,
-                    text = textPayload,
-                    strong = strongCode,
-                    privacy = privacyRelayOnly,
-                    stopper = stopper,
-                )
-            } else {
-                bridge.prepareSend(
-                    server = serverUrl,
-                    paths = selectedPaths.toList(),
-                    strong = strongCode,
-                    privacy = privacyRelayOnly,
-                    stopper = stopper,
-                )
-            }
+        activeJob = scope.launch {
+            var unconsumedSession: TvSendSession? = null
+            try {
+                val preparedResult = if (sendTextMode) {
+                    bridge.prepareSendText(
+                        server = serverUrl,
+                        text = textPayload,
+                        strong = strongCode,
+                        privacy = privacyRelayOnly,
+                        stopper = stopper,
+                    )
+                } else {
+                    bridge.prepareSend(
+                        server = serverUrl,
+                        paths = selectedPaths.toList(),
+                        strong = strongCode,
+                        privacy = privacyRelayOnly,
+                        stopper = stopper,
+                    )
+                }
 
-            preparedResult.fold(
-                onSuccess = { prepared ->
-                    session = prepared
-                    bytesTotal = prepared.totalBytes
-                    stage = TvSendStage.WaitingForPeer
-                    bridge.runSend(prepared, stopper).collect { ev ->
-                        when (ev.kind) {
-                            TvEventKind.Waiting -> stage = TvSendStage.WaitingForPeer
-                            TvEventKind.Connected -> {
-                                verificationWords = ev.words
-                                stage = TvSendStage.Transferring
-                            }
-                            TvEventKind.Progress -> {
-                                bytesDone = ev.done
-                                bytesTotal = ev.total
-                                stage = TvSendStage.Transferring
-                            }
-                            TvEventKind.Finished -> {
-                                summary = ev.summary
-                                stage = TvSendStage.Done
-                            }
-                            TvEventKind.Failed -> {
-                                failure = ev.error
-                                stage = TvSendStage.Failed
+                preparedResult.fold(
+                    onSuccess = { prepared ->
+                        unconsumedSession = prepared
+                        if (!isActive || activeStopper !== stopper) {
+                            return@fold
+                        }
+                        session = prepared
+                        bytesTotal = prepared.totalBytes
+                        stage = TvSendStage.WaitingForPeer
+                        // runSend takes ownership of prepared.handle inside Rust.
+                        unconsumedSession = null
+                        bridge.runSend(prepared, stopper).collect { ev ->
+                            if (activeStopper !== stopper) return@collect
+                            when (ev.kind) {
+                                TvEventKind.Waiting -> stage = TvSendStage.WaitingForPeer
+                                TvEventKind.Connected -> {
+                                    verificationWords = ev.words
+                                    stage = TvSendStage.Transferring
+                                }
+                                TvEventKind.Progress -> {
+                                    bytesDone = ev.done
+                                    bytesTotal = ev.total
+                                    stage = TvSendStage.Transferring
+                                }
+                                TvEventKind.Finished -> {
+                                    summary = ev.summary
+                                    stage = TvSendStage.Done
+                                }
+                                TvEventKind.Failed -> {
+                                    failure = ev.error
+                                    stage = TvSendStage.Failed
+                                }
                             }
                         }
+                    },
+                    onFailure = { err ->
+                        if (isActive && activeStopper === stopper) {
+                            failure = (err as? TvTransferError)
+                                ?: TvTransferError(TvErrorKind.Other, err.message.orEmpty())
+                            stage = TvSendStage.Failed
+                        }
+                    },
+                )
+            } finally {
+                withContext(NonCancellable) {
+                    unconsumedSession?.let(bridge::disposeSendSession)
+                    stopper.close()
+                    if (activeStopper === stopper) {
+                        activeStopper = null
                     }
-                },
-                onFailure = { err ->
-                    failure = (err as? TvTransferError)
-                        ?: TvTransferError(TvErrorKind.Other, err.message.orEmpty())
-                    stage = TvSendStage.Failed
-                },
-            )
+                }
+            }
         }
     }
 
@@ -246,7 +283,7 @@ fun TvSendScreen(
                     }
                 } else {
                     Text(
-                        text = "Select files in ${browseRoot.absolutePath}:",
+                        text = "Select files in ${bridge.revealControls(browseRoot.absolutePath)}:",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -266,7 +303,7 @@ fun TvSendScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
-                                    text = "${if (isSelected) "[✓]" else "[ ]"} ${file.name} (${formatSiBytes(file.length())})",
+                                    text = "${if (isSelected) "[✓]" else "[ ]"} ${bridge.revealControls(file.name)} (${formatSiBytes(file.length())})",
                                 )
                             }
                         }
@@ -446,7 +483,7 @@ fun TvSendScreen(
                     color = MaterialTheme.colorScheme.error,
                 )
                 Text(
-                    text = "${failure?.kind ?: TvErrorKind.Other}: ${failure?.detail.orEmpty()}",
+                    text = "${failure?.kind ?: TvErrorKind.Other}: ${bridge.revealControls(failure?.detail.orEmpty())}",
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Button(onClick = ::resetToPicking) {
