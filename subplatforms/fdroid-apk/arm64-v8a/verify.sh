@@ -16,7 +16,10 @@ if [ "${1:-}" = "--check-recipe" ]; then
   [ -f "$WORKFLOW" ] || { echo "missing workflow $WORKFLOW" >&2; exit 1; }
   sh -n "$UNIT_DIR/build.sh"
   sh -n "$UNIT_DIR/verify.sh"
-  grep -q 'android-fdroid-apk-arm64-v8a-v\*' "$WORKFLOW"
+  grep -q 'subplatforms/fdroid-apk/arm64-v8a/' "$WORKFLOW"
+  # PR dry-run packaging checks must never request OIDC or attestation write scopes.
+  ! grep -q 'id-token: write' "$WORKFLOW"
+  ! grep -q 'attestations: write' "$WORKFLOW"
   echo "verify check ok: android-fdroid-apk-arm64-v8a"
   exit 0
 fi

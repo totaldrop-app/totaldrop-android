@@ -16,7 +16,10 @@ if [ "${1:-}" = "--check-recipe" ]; then
   [ -f "$WORKFLOW" ] || { echo "missing workflow $WORKFLOW" >&2; exit 1; }
   sh -n "$UNIT_DIR/build.sh"
   sh -n "$UNIT_DIR/verify.sh"
-  grep -q 'android-play-aab-universal-v\*' "$WORKFLOW"
+  grep -q 'subplatforms/play-aab/universal/' "$WORKFLOW"
+  # PR dry-run packaging checks must never request OIDC or attestation write scopes.
+  ! grep -q 'id-token: write' "$WORKFLOW"
+  ! grep -q 'attestations: write' "$WORKFLOW"
   echo "verify check ok: android-play-aab-universal"
   exit 0
 fi

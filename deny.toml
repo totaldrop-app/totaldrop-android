@@ -32,6 +32,7 @@ allow = [
 # crate license in this module, and explain why in the pull request.
 exceptions = [
     { allow = ["GPL-3.0-or-later"], crate = "rust_lib_totaldrop" },
+    { allow = ["GPL-3.0-or-later"], crate = "totaldrop-tv-jni" },
 ]
 
 [bans]

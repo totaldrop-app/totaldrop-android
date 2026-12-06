@@ -43,7 +43,7 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       # Only hand-written crates: ui-m3-expressive/rust/src/frb_generated.rs is generated.
       - name: Format
-        run: cargo fmt --check -p totaldrop-crypto -p totaldrop-proto -p totaldrop-core -p totaldrop-l10n
+        run: cargo fmt --check -p totaldrop-crypto -p totaldrop-proto -p totaldrop-core -p totaldrop-l10n -p totaldrop-tv-jni
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
@@ -135,10 +135,12 @@ jobs:
           ar_bin="$bin_dir/llvm-ar"
           ranlib_bin="$bin_dir/llvm-ranlib"
           readelf_bin="$bin_dir/llvm-readelf"
+          nm_bin="$bin_dir/llvm-nm"
 
           [ -x "$clang_bin" ] || { echo "Missing NDK Clang wrapper: $clang_bin" >&2; exit 1; }
           [ -x "$ar_bin" ] || { echo "Missing NDK llvm-ar: $ar_bin" >&2; exit 1; }
           [ -x "$readelf_bin" ] || { echo "Missing NDK llvm-readelf: $readelf_bin" >&2; exit 1; }
+          [ -x "$nm_bin" ] || { echo "Missing NDK llvm-nm: $nm_bin" >&2; exit 1; }
 
           echo "$bin_dir" >> "$GITHUB_PATH"
           {
@@ -151,28 +153,96 @@ jobs:
             echo "CARGO_TARGET_${cargo_triple}_AR=$ar_bin"
             echo "CARGO_TARGET_${cargo_triple}_RUSTFLAGS=$rustflags"
             echo "LLVM_READELF=$readelf_bin"
+            echo "LLVM_NM=$nm_bin"
           } >> "$GITHUB_ENV"
-      - name: Build Rust Android bridge (${{ matrix.target }})
-        run: cargo build --target ${{ matrix.target }} -p rust_lib_totaldrop --locked --release
+      - name: Build Rust Android & TV bridges (${{ matrix.target }})
+        run: cargo build --target ${{ matrix.target }} -p rust_lib_totaldrop -p totaldrop-tv-jni --locked --release
+      - name: Verify Android TV JNI symbol exports
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          so="target/$TARGET/release/libtotaldrop_app_rust.so"
+          [ -f "$so" ] || { echo "Built TV JNI library not found: $so" >&2; exit 1; }
+          nm_bin="${LLVM_NM:-nm}"
+          for sym in \
+            Java_app_totaldrop_tv_NativeTotalDropRustBridge_nativeDefaultServer \
+            Java_app_totaldrop_tv_NativeTotalDropRustBridge_nativeMaxTextBytes \
+            Java_app_totaldrop_tv_NativeTotalDropRustBridge_nativeNormalizeCode \
+            Java_app_totaldrop_tv_NativeTotalDropRustBridge_nativeCodeFromLink \
+            Java_app_totaldrop_tv_NativeTotalDropRustBridge_nativeRevealControls \
+            Java_app_totaldrop_tv_NativeTotalDropRustBridge_nativeShownTextJson \
+            Java_app_totaldrop_tv_NativeTotalDropRustBridge_nativeNegotiateLocaleJson \
+            Java_app_totaldrop_tv_NativeTotalDropRustBridge_nativeNewStopper \
+            Java_app_totaldrop_tv_NativeTotalDropRustBridge_nativeStopTransfer \
+            Java_app_totaldrop_tv_NativeTotalDropRustBridge_nativeDisposeStopper \
+            Java_app_totaldrop_tv_NativeTotalDropRustBridge_nativeDisposeSendSession \
+            Java_app_totaldrop_tv_NativeTotalDropRustBridge_nativeDisposeOffer \
+            Java_app_totaldrop_tv_NativeTotalDropRustBridge_nativePrepareSendJson \
+            Java_app_totaldrop_tv_NativeTotalDropRustBridge_nativePrepareSendTextJson \
+            Java_app_totaldrop_tv_NativeTotalDropRustBridge_nativeRunSend \
+            Java_app_totaldrop_tv_NativeTotalDropRustBridge_nativeConnectReceiveJson \
+            Java_app_totaldrop_tv_NativeTotalDropRustBridge_nativeAcceptOffer \
+            Java_app_totaldrop_tv_NativeTotalDropRustBridge_nativeAcceptText \
+            Java_app_totaldrop_tv_NativeTotalDropRustBridge_nativeDeclineOfferJson; do
+            if ! "$nm_bin" -D --defined-only "$so" | grep -q " ${sym}\$"; then
+              echo "::error::Missing Android TV JNI export ${sym} in $so"
+              exit 1
+            fi
+          done
+          echo "Verified all 19 Android TV JNI exports in $so."
       - name: Verify 16 KB ELF LOAD alignment
         if: matrix.target == 'aarch64-linux-android' || matrix.target == 'x86_64-linux-android'
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          so="target/$TARGET/release/librust_lib_totaldrop.so"
-          [ -f "$so" ] || { echo "Built shared library not found: $so" >&2; exit 1; }
           readelf_bin="${LLVM_READELF:-readelf}"
-          "$readelf_bin" -lW "$so"
-          loads=$("$readelf_bin" -lW "$so" | awk '$1 == "LOAD" { print $NF }')
-          [ -n "$loads" ] || { echo "No ELF PT_LOAD segments found in $so" >&2; exit 1; }
-          for align in $loads; do
-            bytes=$((align))
-            if [ "$bytes" -lt 16384 ] || [ $((bytes % 16384)) -ne 0 ]; then
-              echo "PT_LOAD segment alignment $align ($bytes bytes) is below 16 KB (0x4000)" >&2
+          for so in "target/$TARGET/release/librust_lib_totaldrop.so" "target/$TARGET/release/libtotaldrop_app_rust.so"; do
+            [ -f "$so" ] || { echo "Built shared library not found: $so" >&2; exit 1; }
+            "$readelf_bin" -lW "$so"
+            loads=$("$readelf_bin" -lW "$so" | awk '$1 == "LOAD" { print $NF }')
+            [ -n "$loads" ] || { echo "No ELF PT_LOAD segments found in $so" >&2; exit 1; }
+            for align in $loads; do
+              bytes=$((align))
+              if [ "$bytes" -lt 16384 ] || [ $((bytes % 16384)) -ne 0 ]; then
+                echo "PT_LOAD segment alignment $align ($bytes bytes) in $so is below 16 KB (0x4000)" >&2
+                exit 1
+              fi
+            done
+            echo "Verified all ELF PT_LOAD segments in $so are 16 KB (0x4000) aligned."
+          done
+
+  android-tv-kotlin-tests:
+    name: Android TV Kotlin tests & debug APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui-android-tv
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: "8.13"
+      - name: Run Android TV JVM unit tests and assemble debug APK
+        run: gradle --no-daemon testDebugUnitTest assembleDebug
+      - name: Verify merged TV manifest and backup exclusion
+        run: |
+          merged="build/intermediates/merged_manifests/debug/processDebugManifest/AndroidManifest.xml"
+          [ -f "$merged" ] || { echo "Missing merged manifest: $merged" >&2; exit 1; }
+          grep -q 'android.software.leanback' "$merged"
+          grep -q 'dataExtractionRules' "$merged"
+          for forbidden in RECORD_AUDIO CAMERA ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION AD_ID; do
+            if grep -q "$forbidden" "$merged"; then
+              echo "::error::Forbidden permission found in merged TV manifest: $forbidden"
               exit 1
             fi
           done
-          echo "Verified all ELF PT_LOAD segments in $so are 16 KB (0x4000) aligned."
+          echo "Merged Android TV manifest verified clean."
 
   deny:
     name: Dependencies (cargo-deny)
@@ -256,8 +326,8 @@ jobs:
 
   gate:
     name: CI
-    if: always()
-    needs: [rust-bridge, android-abi-targets, deny, reuse, secrets]
+    if: ${{ !cancelled() }}
+    needs: [rust-bridge, android-abi-targets, android-tv-kotlin-tests, deny, reuse, secrets]
     runs-on: ubuntu-latest
     steps:
       - env:
