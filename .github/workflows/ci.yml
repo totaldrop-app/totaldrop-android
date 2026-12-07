@@ -326,7 +326,7 @@ jobs:
 
   gate:
     name: CI
-    if: ${{ !cancelled() }}
+    if: always()
     needs: [rust-bridge, android-abi-targets, android-tv-kotlin-tests, deny, reuse, secrets]
     runs-on: ubuntu-latest
     steps:
