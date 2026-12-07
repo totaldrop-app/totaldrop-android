@@ -9,12 +9,16 @@ set -eu
 UNIT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH= cd -- "$UNIT_DIR/../../.." && pwd)
 RECIPE="$UNIT_DIR/RECIPE.toml"
-DELEGATE="$REPO_ROOT/target-arm64-v8a/build-arm64-v8a.sh"
+DELEGATE_ARM64="$REPO_ROOT/target-arm64-v8a/build-arm64-v8a.sh"
+DELEGATE_ARMV7="$REPO_ROOT/target-armeabi-v7a/build-armeabi-v7a.sh"
+DELEGATE_X86_64="$REPO_ROOT/target-x86_64/build-x86_64.sh"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1760000000}"
 
 if [ "${1:-}" = "--check-recipe" ]; then
   [ -f "$RECIPE" ] || { echo "missing $RECIPE" >&2; exit 1; }
-  [ -e "$DELEGATE" ] || { echo "missing upstream delegate $DELEGATE" >&2; exit 1; }
+  for d in "$DELEGATE_ARM64" "$DELEGATE_ARMV7" "$DELEGATE_X86_64"; do
+    [ -e "$d" ] || { echo "missing upstream delegate $d" >&2; exit 1; }
+  done
   grep -q 'unit_id = "android-play-aab-universal"' "$RECIPE"
   grep -q 'artifact_name = "totaldrop-android-0.3.0-beta.6-universal.aab"' "$RECIPE"
   echo "recipe check ok: android-play-aab-universal -> totaldrop-android-0.3.0-beta.6-universal.aab"
@@ -38,14 +42,7 @@ fi
 OUT_DIR="${1:-$REPO_ROOT/dist/play-aab/universal}"
 mkdir -p "$OUT_DIR"
 
-case "$DELEGATE" in
-  *.sh)
-    sh "$DELEGATE"
-    ;;
-  *.ps1)
-    pwsh -NoProfile -File "$DELEGATE"
-    ;;
-  *)
-    echo "Verified delegate configuration: $DELEGATE (Rust target: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android)"
-    ;;
-esac
+# Compile all three Android ABIs before producing the universal Google Play .aab bundle.
+bash "$DELEGATE_ARMV7" --rust-only
+bash "$DELEGATE_X86_64" --rust-only
+bash "$DELEGATE_ARM64" --bundle

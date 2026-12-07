@@ -25,18 +25,23 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.Closeable
 import java.text.NumberFormat
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Error categories surfaced by `totaldrop_app_rust` (`crates/totaldrop-core` via
- * `ui-m3-expressive/rust/src/api/transfer.rs`). No protocol or cryptographic
+ * Error categories surfaced by `totaldrop-tv-jni` (`crates/totaldrop-tv-jni`,
+ * compiled as `libtotaldrop_app_rust.so`). No protocol or cryptographic
  * decisions happen in Kotlin.
  */
 enum class TvErrorKind {
@@ -55,12 +60,18 @@ enum class TvErrorKind {
     Storage,
     TextDamaged,
     Other,
+    ;
+
+    companion object {
+        fun fromWire(name: String?): TvErrorKind =
+            entries.firstOrNull { it.name == name } ?: Other
+    }
 }
 
 data class TvTransferError(
     val kind: TvErrorKind,
     val detail: String,
-    val cause: String = "",
+    val errorCause: String = "",
 ) : Exception(detail)
 
 data class TvTransferSummary(
@@ -77,6 +88,12 @@ enum class TvEventKind {
     Progress,
     Finished,
     Failed,
+    ;
+
+    companion object {
+        fun fromWire(name: String?): TvEventKind =
+            entries.firstOrNull { it.name == name } ?: Failed
+    }
 }
 
 data class TvTransferEvent(
@@ -95,7 +112,8 @@ data class TvShownText(
 )
 
 /**
- * Opaque handle to a Rust `Stopper` (`totaldrop_core::Stop`).
+ * Opaque handle to a Rust `Stop` (`totaldrop_core::Stop`) stored inside the
+ * safe monotonic `u64` handle registry of `totaldrop-tv-jni`.
  */
 class TvStopperHandle internal constructor(
     internal val ptr: Long,
@@ -118,7 +136,7 @@ class TvStopperHandle internal constructor(
 }
 
 /**
- * Opaque handle to a prepared Rust `SendSession`.
+ * Opaque handle to a prepared Rust `PreparedSend`.
  */
 data class TvSendSession(
     internal val handle: Long,
@@ -139,7 +157,7 @@ data class TvSendSession(
 }
 
 /**
- * Opaque handle to an incoming Rust `Offer` awaiting user confirmation.
+ * Opaque handle to an incoming Rust `IncomingOffer` awaiting user confirmation.
  */
 data class TvIncomingOffer(
     internal val handle: Long,
@@ -152,7 +170,7 @@ data class TvIncomingOffer(
 )
 
 /**
- * Thin Kotlin interface over `totaldrop_app_rust` (`librust_lib_totaldrop.so`).
+ * Thin Kotlin interface over `totaldrop-tv-jni` (`libtotaldrop_app_rust.so`).
  * All CPace key agreement, ML-KEM-768 hybrid post-quantum handshakes, ChaCha20-Poly1305
  * chunk verification, transfer-code parsing, and BiDi control-character unveiling
  * execute inside the Rust core.
@@ -166,6 +184,8 @@ interface TotalDropRustBridge {
     fun shownText(text: String): TvShownText
     fun negotiateLocale(preferences: List<String>, available: List<String>): String?
     fun newStopper(): TvStopperHandle
+    fun disposeSendSession(session: TvSendSession) {}
+    fun disposeOffer(offer: TvIncomingOffer) {}
 
     suspend fun prepareSend(
         server: String,
@@ -210,28 +230,115 @@ interface TotalDropRustBridge {
 }
 
 /**
- * Callback interface invoked from JNI/FRB stream sinks as Rust emits `TransferEvent`s.
+ * Callback interface invoked from `totaldrop-tv-jni` as Rust emits JSON-encoded events.
+ * Preserved by `ui-android-tv/proguard-rules.pro`.
  */
 interface TvNativeEventSink {
-    fun onEvent(
-        kindOrdinal: Int,
-        words: Array<String>,
-        done: Long,
-        total: Long,
-        filesOk: Long,
-        filesFailed: Long,
-        bytes: Long,
-        saved: Array<String>,
-        text: String?,
-        errorKindOrdinal: Int,
-        errorDetail: String?,
-        errorCause: String?,
-    )
+    fun onEventJson(json: String)
 }
 
 /**
- * Production JNI/FRB bridge binding to `libtotaldrop_app_rust.so` (or `librust_lib_totaldrop.so`
- * built from `ui-m3-expressive/rust`).
+ * Pure-Kotlin JSON codec matching `crates/totaldrop-tv-jni/src/bridge.rs`.
+ */
+internal object TvBridgeJson {
+    fun parseShownText(json: String): TvShownText {
+        val obj = JSONObject(json)
+        return TvShownText(
+            text = obj.optString("text", ""),
+            short = obj.optBoolean("short", false),
+            hidden = obj.optBoolean("hidden", false),
+        )
+    }
+
+    fun parseSendSessionResult(json: String): Result<TvSendSession> =
+        parseEnvelope(json) { ok ->
+            TvSendSession(
+                handle = ok.getLong("handle"),
+                code = ok.getString("code"),
+                items = ok.optLong("items", 0L),
+                totalBytes = ok.optLong("totalBytes", 0L),
+            )
+        }
+
+    fun parseIncomingOfferResult(json: String): Result<TvIncomingOffer> =
+        parseEnvelope(json) { ok ->
+            TvIncomingOffer(
+                handle = ok.getLong("handle"),
+                files = ok.optLong("files", 0L),
+                folders = ok.optLong("folders", 0L),
+                totalBytes = ok.optLong("totalBytes", 0L),
+                names = ok.optJSONArray("names").toStringList(),
+                words = ok.optJSONArray("words").toStringList(),
+                isText = ok.optBoolean("isText", false),
+            )
+        }
+
+    fun parseUnitResult(json: String): Result<Unit> =
+        runCatching {
+            val env = JSONObject(json)
+            if (env.has("err") && !env.isNull("err")) {
+                return Result.failure(parseError(env.getJSONObject("err")))
+            }
+            Unit
+        }.recoverCatching { err ->
+            if (err is TvTransferError) throw err
+            throw TvTransferError(TvErrorKind.Other, err.message ?: "Malformed bridge response")
+        }
+
+    fun parseEvent(json: String): TvTransferEvent {
+        val obj = JSONObject(json)
+        val kind = TvEventKind.fromWire(obj.optString("kind"))
+        val summary = obj.optJSONObject("summary")?.let { s ->
+            TvTransferSummary(
+                filesOk = s.optLong("filesOk", 0L),
+                filesFailed = s.optLong("filesFailed", 0L),
+                bytes = s.optLong("bytes", 0L),
+                saved = s.optJSONArray("saved").toStringList(),
+                text = if (s.has("text") && !s.isNull("text")) s.getString("text") else null,
+            )
+        }
+        val error = obj.optJSONObject("error")?.let(::parseError)
+        return TvTransferEvent(
+            kind = kind,
+            words = obj.optJSONArray("words").toStringList(),
+            done = obj.optLong("done", 0L),
+            total = obj.optLong("total", 0L),
+            summary = summary,
+            error = error,
+        )
+    }
+
+    private fun parseError(obj: JSONObject): TvTransferError = TvTransferError(
+        kind = TvErrorKind.fromWire(obj.optString("kind")),
+        detail = obj.optString("detail", ""),
+        errorCause = obj.optString("cause", ""),
+    )
+
+    private inline fun <T> parseEnvelope(json: String, decodeOk: (JSONObject) -> T): Result<T> =
+        runCatching {
+            val env = JSONObject(json)
+            if (env.has("err") && !env.isNull("err")) {
+                return Result.failure(parseError(env.getJSONObject("err")))
+            }
+            decodeOk(env.getJSONObject("ok"))
+        }.recoverCatching { err ->
+            if (err is TvTransferError) throw err
+            throw TvTransferError(TvErrorKind.Other, err.message ?: "Malformed bridge response")
+        }
+
+    private fun JSONArray?.toStringList(): List<String> {
+        if (this == null) return emptyList()
+        return buildList(length()) {
+            for (i in 0 until length()) {
+                add(optString(i, ""))
+            }
+        }
+    }
+}
+
+/**
+ * Production JNI bridge binding strictly to `libtotaldrop_app_rust.so`
+ * built from `crates/totaldrop-tv-jni`.
  */
 class NativeTotalDropRustBridge : TotalDropRustBridge {
     init {
@@ -255,25 +362,15 @@ class NativeTotalDropRustBridge : TotalDropRustBridge {
 
     override fun shownText(text: String): TvShownText =
         if (nativeAvailable) {
-            nativeShownText(text)
+            runCatching { TvBridgeJson.parseShownText(nativeShownTextJson(text)) }
+                .getOrElse { fallbackShownText(text) }
         } else {
-            val normalized = text.replace("\r\n", "\n")
-            val revealed = revealControlsFallback(normalized)
-            val truncated = if (revealed.length > SHOWN_CHARS_LIMIT) {
-                revealed.substring(0, SHOWN_CHARS_LIMIT)
-            } else {
-                revealed
-            }
-            TvShownText(
-                text = truncated,
-                short = revealed.length > SHOWN_CHARS_LIMIT,
-                hidden = revealed != normalized,
-            )
+            fallbackShownText(text)
         }
 
     override fun negotiateLocale(preferences: List<String>, available: List<String>): String? =
         if (nativeAvailable) {
-            nativeNegotiateLocale(preferences.toTypedArray(), available.toTypedArray())
+            nativeNegotiateLocaleJson(JSONArray(preferences).toString(), JSONArray(available).toString())
         } else {
             null
         }
@@ -290,6 +387,18 @@ class NativeTotalDropRustBridge : TotalDropRustBridge {
         )
     }
 
+    override fun disposeSendSession(session: TvSendSession) {
+        if (nativeAvailable && session.handle != 0L) {
+            nativeDisposeSendSession(session.handle)
+        }
+    }
+
+    override fun disposeOffer(offer: TvIncomingOffer) {
+        if (nativeAvailable && offer.handle != 0L) {
+            nativeDisposeOffer(offer.handle)
+        }
+    }
+
     override suspend fun prepareSend(
         server: String,
         paths: List<String>,
@@ -298,7 +407,14 @@ class NativeTotalDropRustBridge : TotalDropRustBridge {
         stopper: TvStopperHandle,
     ): Result<TvSendSession> = withContext(Dispatchers.IO) {
         ensureBridgeReady {
-            nativePrepareSend(server, paths.toTypedArray(), strong, privacy, stopper.ptr)
+            val json = nativePrepareSendJson(
+                server = server,
+                pathsJson = JSONArray(paths).toString(),
+                strong = strong,
+                privacy = privacy,
+                stopperId = stopper.ptr,
+            )
+            TvBridgeJson.parseSendSessionResult(json).getOrThrow()
         }
     }
 
@@ -310,7 +426,14 @@ class NativeTotalDropRustBridge : TotalDropRustBridge {
         stopper: TvStopperHandle,
     ): Result<TvSendSession> = withContext(Dispatchers.IO) {
         ensureBridgeReady {
-            nativePrepareSendText(server, text, strong, privacy, stopper.ptr)
+            val json = nativePrepareSendTextJson(
+                server = server,
+                text = text,
+                strong = strong,
+                privacy = privacy,
+                stopperId = stopper.ptr,
+            )
+            TvBridgeJson.parseSendSessionResult(json).getOrThrow()
         }
     }
 
@@ -328,7 +451,13 @@ class NativeTotalDropRustBridge : TotalDropRustBridge {
         stopper: TvStopperHandle,
     ): Result<TvIncomingOffer> = withContext(Dispatchers.IO) {
         ensureBridgeReady {
-            nativeConnectReceive(server, code, privacy, stopper.ptr)
+            val json = nativeConnectReceiveJson(
+                server = server,
+                code = code,
+                privacy = privacy,
+                stopperId = stopper.ptr,
+            )
+            TvBridgeJson.parseIncomingOfferResult(json).getOrThrow()
         }
     }
 
@@ -350,9 +479,25 @@ class NativeTotalDropRustBridge : TotalDropRustBridge {
     override suspend fun declineOffer(offer: TvIncomingOffer): Result<Unit> =
         withContext(Dispatchers.IO) {
             ensureBridgeReady {
-                nativeDeclineOffer(offer.handle)
+                val json = nativeDeclineOfferJson(offer.handle)
+                TvBridgeJson.parseUnitResult(json).getOrThrow()
             }
         }
+
+    private fun fallbackShownText(text: String): TvShownText {
+        val normalized = text.replace("\r\n", "\n")
+        val revealed = revealControlsFallback(normalized)
+        val truncated = if (revealed.length > SHOWN_CHARS_LIMIT) {
+            revealed.substring(0, SHOWN_CHARS_LIMIT)
+        } else {
+            revealed
+        }
+        return TvShownText(
+            text = truncated,
+            short = revealed.length > SHOWN_CHARS_LIMIT,
+            hidden = revealed != normalized,
+        )
+    }
 
     private inline fun <T> ensureBridgeReady(block: () -> T): Result<T> {
         if (!nativeAvailable) {
@@ -370,85 +515,7 @@ class NativeTotalDropRustBridge : TotalDropRustBridge {
     }
 
     private fun streamEvents(block: (TvNativeEventSink) -> Unit): Flow<TvTransferEvent> =
-        callbackFlow {
-            if (!nativeAvailable) {
-                trySend(
-                    TvTransferEvent(
-                        kind = TvEventKind.Failed,
-                        error = TvTransferError(
-                            kind = TvErrorKind.Other,
-                            detail = "Native library totaldrop_app_rust is not packaged in jniLibs for this ABI.",
-                        ),
-                    ),
-                )
-                close()
-                return@callbackFlow
-            }
-            val sink = object : TvNativeEventSink {
-                override fun onEvent(
-                    kindOrdinal: Int,
-                    words: Array<String>,
-                    done: Long,
-                    total: Long,
-                    filesOk: Long,
-                    filesFailed: Long,
-                    bytes: Long,
-                    saved: Array<String>,
-                    text: String?,
-                    errorKindOrdinal: Int,
-                    errorDetail: String?,
-                    errorCause: String?,
-                ) {
-                    val kind = TvEventKind.entries.getOrElse(kindOrdinal) { TvEventKind.Failed }
-                    val summary = if (kind == TvEventKind.Finished) {
-                        TvTransferSummary(
-                            filesOk = filesOk,
-                            filesFailed = filesFailed,
-                            bytes = bytes,
-                            saved = saved.toList(),
-                            text = text,
-                        )
-                    } else {
-                        null
-                    }
-                    val error = if (kind == TvEventKind.Failed) {
-                        TvTransferError(
-                            kind = TvErrorKind.entries.getOrElse(errorKindOrdinal) { TvErrorKind.Other },
-                            detail = errorDetail.orEmpty(),
-                            cause = errorCause.orEmpty(),
-                        )
-                    } else {
-                        null
-                    }
-                    trySend(
-                        TvTransferEvent(
-                            kind = kind,
-                            words = words.toList(),
-                            done = done,
-                            total = total,
-                            summary = summary,
-                            error = error,
-                        ),
-                    )
-                    if (kind == TvEventKind.Finished || kind == TvEventKind.Failed) {
-                        close()
-                    }
-                }
-            }
-            withContext(Dispatchers.IO) {
-                runCatching { block(sink) }.onFailure { err ->
-                    trySend(
-                        TvTransferEvent(
-                            kind = TvEventKind.Failed,
-                            error = (err as? TvTransferError)
-                                ?: TvTransferError(TvErrorKind.Other, err.message.orEmpty()),
-                        ),
-                    )
-                    close()
-                }
-            }
-            awaitClose { }
-        }
+        streamEventsWith(nativeAvailable, block)
 
     companion object {
         private const val DEFAULT_RENDEZVOUS_SERVER = "wss://rendezvous.totaldrop.app"
@@ -460,7 +527,9 @@ class NativeTotalDropRustBridge : TotalDropRustBridge {
 
         fun ensureLoaded() {
             if (!loadAttempted.compareAndSet(false, true)) return
-            nativeAvailable = tryLoad("totaldrop_app_rust") || tryLoad("rust_lib_totaldrop")
+            // Strictly load totaldrop_app_rust (crates/totaldrop-tv-jni); never fall back to
+            // Flutter's rust_lib_totaldrop which does not export Android TV JNI symbols.
+            nativeAvailable = tryLoad("totaldrop_app_rust")
         }
 
         private fun tryLoad(libName: String): Boolean =
@@ -471,8 +540,80 @@ class NativeTotalDropRustBridge : TotalDropRustBridge {
                 false
             }
 
+        internal fun streamEventsWith(
+            isNativeAvailable: Boolean,
+            block: (TvNativeEventSink) -> Unit,
+        ): Flow<TvTransferEvent> =
+            callbackFlow {
+                if (!isNativeAvailable) {
+                    trySendBlocking(
+                        TvTransferEvent(
+                            kind = TvEventKind.Failed,
+                            error = TvTransferError(
+                                kind = TvErrorKind.Other,
+                                detail = "Native library totaldrop_app_rust is not packaged in jniLibs for this ABI.",
+                            ),
+                        ),
+                    )
+                    close()
+                    return@callbackFlow
+                }
+                val terminalEmitted = AtomicBoolean(false)
+                val sink = object : TvNativeEventSink {
+                    override fun onEventJson(json: String) {
+                        val event = runCatching { TvBridgeJson.parseEvent(json) }
+                            .getOrElse { err ->
+                                TvTransferEvent(
+                                    kind = TvEventKind.Failed,
+                                    error = TvTransferError(
+                                        kind = TvErrorKind.Other,
+                                        detail = err.message ?: "Malformed bridge event",
+                                    ),
+                                )
+                            }
+                        val isTerminal = event.kind == TvEventKind.Finished || event.kind == TvEventKind.Failed
+                        if (isTerminal) {
+                            if (terminalEmitted.compareAndSet(false, true)) {
+                                trySendBlocking(event)
+                            }
+                        } else {
+                            trySend(event)
+                        }
+                    }
+                }
+                try {
+                    withContext(Dispatchers.IO) {
+                        block(sink)
+                    }
+                } catch (err: Throwable) {
+                    if (terminalEmitted.compareAndSet(false, true)) {
+                        trySendBlocking(
+                            TvTransferEvent(
+                                kind = TvEventKind.Failed,
+                                error = (err as? TvTransferError)
+                                    ?: TvTransferError(TvErrorKind.Other, err.message.orEmpty()),
+                            ),
+                        )
+                    }
+                } finally {
+                    if (terminalEmitted.compareAndSet(false, true)) {
+                        trySendBlocking(
+                            TvTransferEvent(
+                                kind = TvEventKind.Failed,
+                                error = TvTransferError(
+                                    kind = TvErrorKind.Other,
+                                    detail = "Native transfer stream ended without a terminal event.",
+                                ),
+                            ),
+                        )
+                    }
+                    close()
+                }
+                awaitClose { }
+            }.buffer(Channel.UNLIMITED)
+
         /** Defensive display sanitizer used only if JNI failed to load; names BiDi/control chars. */
-        private fun revealControlsFallback(input: String): String = buildString(input.length) {
+        internal fun revealControlsFallback(input: String): String = buildString(input.length) {
             input.codePoints().forEach { cp ->
                 val keepJoiner = cp == 0x200C || cp == 0x200D
                 val isHidden = !keepJoiner && (
@@ -511,73 +652,79 @@ class NativeTotalDropRustBridge : TotalDropRustBridge {
         private external fun nativeRevealControls(name: String): String
 
         @JvmStatic
-        private external fun nativeShownText(text: String): TvShownText
+        private external fun nativeShownTextJson(text: String): String
 
         @JvmStatic
-        private external fun nativeNegotiateLocale(
-            preferences: Array<String>,
-            available: Array<String>,
+        private external fun nativeNegotiateLocaleJson(
+            preferencesJson: String,
+            availableJson: String,
         ): String?
 
         @JvmStatic
         private external fun nativeNewStopper(): Long
 
         @JvmStatic
-        private external fun nativeStopTransfer(stopperPtr: Long)
+        private external fun nativeStopTransfer(stopperId: Long)
 
         @JvmStatic
-        private external fun nativeDisposeStopper(stopperPtr: Long)
+        private external fun nativeDisposeStopper(stopperId: Long)
 
         @JvmStatic
-        private external fun nativePrepareSend(
+        private external fun nativeDisposeSendSession(sessionId: Long)
+
+        @JvmStatic
+        private external fun nativeDisposeOffer(offerId: Long)
+
+        @JvmStatic
+        private external fun nativePrepareSendJson(
             server: String,
-            paths: Array<String>,
+            pathsJson: String,
             strong: Boolean,
             privacy: Boolean,
-            stopperPtr: Long,
-        ): TvSendSession
+            stopperId: Long,
+        ): String
 
         @JvmStatic
-        private external fun nativePrepareSendText(
+        private external fun nativePrepareSendTextJson(
             server: String,
             text: String,
             strong: Boolean,
             privacy: Boolean,
-            stopperPtr: Long,
-        ): TvSendSession
+            stopperId: Long,
+        ): String
 
         @JvmStatic
         private external fun nativeRunSend(
-            sessionHandle: Long,
-            stopperPtr: Long,
+            sessionId: Long,
+            stopperId: Long,
             sink: TvNativeEventSink,
         )
 
         @JvmStatic
-        private external fun nativeConnectReceive(
+        private external fun nativeConnectReceiveJson(
             server: String,
             code: String,
             privacy: Boolean,
-            stopperPtr: Long,
-        ): TvIncomingOffer
+            stopperId: Long,
+        ): String
 
         @JvmStatic
         private external fun nativeAcceptOffer(
-            offerHandle: Long,
+            offerId: Long,
             destination: String,
-            stopperPtr: Long,
+            stopperId: Long,
             sink: TvNativeEventSink,
         )
 
         @JvmStatic
         private external fun nativeAcceptText(
-            offerHandle: Long,
-            stopperPtr: Long,
+            offerId: Long,
+            stopperId: Long,
             sink: TvNativeEventSink,
         )
 
         @JvmStatic
-        private external fun nativeDeclineOffer(offerHandle: Long)
+        private external fun nativeDeclineOfferJson(offerId: Long): String
     }
 }
 

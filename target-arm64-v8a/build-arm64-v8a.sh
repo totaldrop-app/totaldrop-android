@@ -79,6 +79,7 @@ CLANGXX_BIN="${TOOLCHAIN_BIN}/aarch64-linux-android${API_LEVEL}-clang++"
 AR_BIN="${TOOLCHAIN_BIN}/llvm-ar"
 RANLIB_BIN="${TOOLCHAIN_BIN}/llvm-ranlib"
 READELF_BIN="${TOOLCHAIN_BIN}/llvm-readelf"
+NM_BIN="${TOOLCHAIN_BIN}/llvm-nm"
 
 if [[ ! -x "${CLANG_BIN}" ]]; then
     echo "Error: NDK Clang wrapper not found at ${CLANG_BIN}" >&2
@@ -101,34 +102,51 @@ export RANLIB_aarch64_linux_android="${RANLIB_BIN}"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${CLANG_BIN}"
 export CARGO_ENCODED_RUSTFLAGS="-L$(printf '\x1f')${WORK_DIR}/libgcc_workaround$(printf '\x1f')-C$(printf '\x1f')link-arg=-Wl,--hash-style=both$(printf '\x1f')-C$(printf '\x1f')link-arg=-Wl,-z,max-page-size=16384$(printf '\x1f')-C$(printf '\x1f')link-arg=-Wl,-z,common-page-size=16384$(printf '\x1f')-C$(printf '\x1f')link-arg=-Wl,--build-id=sha1"
 
-echo "==> [arm64-v8a] Building Rust bridge (${RUST_TARGET}) with 16 KB page alignment..."
+echo "==> [arm64-v8a] Building Rust bridges (${RUST_TARGET}) with 16 KB page alignment..."
 (
     cd "${MODULE_ROOT}"
-    RUSTUP_TOOLCHAIN=stable cargo build \
+    cargo build \
         --locked \
         --release \
         -p rust_lib_totaldrop \
+        -p totaldrop-tv-jni \
         --target "${RUST_TARGET}" \
         --config "${SCRIPT_DIR}/cargo-config.toml"
 )
 
-BUILT_SO="${MODULE_ROOT}/target/${RUST_TARGET}/release/librust_lib_totaldrop.so"
-cp -f "${BUILT_SO}" "${JNI_OUT}/librust_lib_totaldrop.so"
-cp -f "${BUILT_SO}" "${JNI_OUT}/libtotaldrop_app_rust.so"
+BUILT_FLUTTER_SO="${MODULE_ROOT}/target/${RUST_TARGET}/release/librust_lib_totaldrop.so"
+BUILT_TV_SO="${MODULE_ROOT}/target/${RUST_TARGET}/release/libtotaldrop_app_rust.so"
+cp -f "${BUILT_FLUTTER_SO}" "${JNI_OUT}/librust_lib_totaldrop.so"
+cp -f "${BUILT_TV_SO}" "${JNI_OUT}/libtotaldrop_app_rust.so"
 
 # Verify 16 KB ELF LOAD alignment (0x4000 = 16384 bytes) for Android 15+ compliance.
 if [[ -x "${READELF_BIN}" ]]; then
     echo "==> [arm64-v8a] Verifying 16 KB ELF PT_LOAD segment alignment..."
-    LOAD_ALIGNS="$("${READELF_BIN}" -lW "${JNI_OUT}/librust_lib_totaldrop.so" | awk '$1 == "LOAD" { print $NF }')"
-    if [[ -z "${LOAD_ALIGNS}" ]]; then
-        echo "Error: No ELF PT_LOAD segments found in librust_lib_totaldrop.so!" >&2
-        exit 1
-    fi
-    for align in ${LOAD_ALIGNS}; do
-        bytes=$((align))
-        if (( bytes < 16384 || bytes % 16384 != 0 )); then
-            echo "Error: librust_lib_totaldrop.so PT_LOAD alignment ${align} (${bytes} B) < 16 KB (0x4000)!" >&2
-            "${READELF_BIN}" -lW "${JNI_OUT}/librust_lib_totaldrop.so" >&2
+    for so_file in "${JNI_OUT}/librust_lib_totaldrop.so" "${JNI_OUT}/libtotaldrop_app_rust.so"; do
+        LOAD_ALIGNS="$("${READELF_BIN}" -lW "${so_file}" | awk '$1 == "LOAD" { print $NF }')"
+        if [[ -z "${LOAD_ALIGNS}" ]]; then
+            echo "Error: No ELF PT_LOAD segments found in ${so_file}!" >&2
+            exit 1
+        fi
+        for align in ${LOAD_ALIGNS}; do
+            bytes=$((align))
+            if (( bytes < 16384 || bytes % 16384 != 0 )); then
+                echo "Error: ${so_file} PT_LOAD alignment ${align} (${bytes} B) < 16 KB (0x4000)!" >&2
+                "${READELF_BIN}" -lW "${so_file}" >&2
+                exit 1
+            fi
+        done
+    done
+fi
+
+# Verify Android TV JNI symbol exports exist in libtotaldrop_app_rust.so.
+if [[ -x "${NM_BIN}" ]]; then
+    for sym in \
+        Java_app_totaldrop_tv_NativeTotalDropRustBridge_nativeDefaultServer \
+        Java_app_totaldrop_tv_NativeTotalDropRustBridge_nativePrepareSendJson \
+        Java_app_totaldrop_tv_NativeTotalDropRustBridge_nativeConnectReceiveJson; do
+        if ! "${NM_BIN}" -D --defined-only "${JNI_OUT}/libtotaldrop_app_rust.so" | grep -q " ${sym}\$"; then
+            echo "Error: missing JNI export ${sym} in libtotaldrop_app_rust.so!" >&2
             exit 1
         fi
     done
