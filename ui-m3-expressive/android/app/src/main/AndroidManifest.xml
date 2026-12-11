@@ -1,3 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: 2026 The TotalDrop Contributors
+     SPDX-License-Identifier: GPL-3.0-or-later -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- A send or receive keeps going while the app is in the background,
@@ -6,11 +9,16 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- Required for a job with a network constraint. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <!-- Predictive Back is on by default on API 36+ (targetSdk 37); keeping
+         enableOnBackInvokedCallback explicit opts API 33-35 devices into the
+         same back dispatcher (#590). -->
     <application
         android:label="TotalDrop"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:localeConfig="@xml/locales_config"
+        android:enableOnBackInvokedCallback="true"
+        android:supportsRtl="true"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

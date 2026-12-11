@@ -22,8 +22,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -142,89 +140,71 @@ enum class TvThemeMode(val label: String) {
     }
 }
 
+// Dedicated high-contrast Aurora TV living-room palette:
+// Android TV OS (API 31-36) does not implement wallpaper Monet palette extraction.
+// TV theming enforces the Aurora TV Dark Palette directly.
+private val AuroraNight = Color(0xFF140E33)
+private val AuroraNight2 = Color(0xFF1E1648)
+private val AuroraGlow = Color(0xFFA68BFF)
+private val AuroraPaper = Color(0xFFF4F2FB)
+private val AuroraMist = Color(0xFFE2DCF6)
+private val AuroraAccent = Color(0xFF6D4AE0)
+private val AuroraInk = Color(0xFF22184F)
+private val AuroraMuted = Color(0xFF463D72)
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+private val AuroraTvDarkColorScheme = darkColorScheme(
+    primary = AuroraGlow,
+    onPrimary = AuroraNight,
+    primaryContainer = AuroraAccent,
+    onPrimaryContainer = AuroraPaper,
+    secondary = AuroraMist,
+    onSecondary = AuroraNight,
+    secondaryContainer = AuroraNight2,
+    onSecondaryContainer = AuroraPaper,
+    tertiary = AuroraGlow,
+    onTertiary = AuroraNight,
+    background = AuroraNight,
+    onBackground = AuroraPaper,
+    surface = AuroraNight2,
+    onSurface = AuroraPaper,
+    surfaceVariant = AuroraNight2,
+    onSurfaceVariant = AuroraMist,
+    error = Color(0xFFFFB4AB),
+    onError = Color(0xFF690005),
+)
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+private val AuroraTvLightColorScheme = lightColorScheme(
+    primary = AuroraAccent,
+    onPrimary = AuroraPaper,
+    primaryContainer = AuroraMist,
+    onPrimaryContainer = AuroraInk,
+    secondary = AuroraMuted,
+    onSecondary = AuroraPaper,
+    secondaryContainer = AuroraPaper,
+    onSecondaryContainer = AuroraInk,
+    tertiary = AuroraAccent,
+    onTertiary = AuroraPaper,
+    background = AuroraPaper,
+    onBackground = AuroraInk,
+    surface = AuroraMist,
+    onSurface = AuroraInk,
+)
+
 /**
- * Dynamic Material 3 for TV theme (`minSdk = 31` Android 12+):
- * extracts system wallpaper dynamic tonal palettes via `dynamicDarkColorScheme` /
- * `dynamicLightColorScheme` and maps them into `androidx.tv.material3.MaterialTheme`
- * with 10-foot legible typography and high-contrast focus states.
+ * High-contrast Aurora Material 3 for TV theme:
+ * Enforces the high-contrast Aurora TV living-room palette without dynamic wallpaper extraction,
+ * pairing 10-foot legible typography with prominent D-pad focus indicators.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun TotalDropTvTheme(
     darkTheme: Boolean = true,
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val context = LocalContext.current
-    val tvColors = if (dynamicColor) {
-        if (darkTheme) {
-            val dyn = dynamicDarkColorScheme(context)
-            darkColorScheme(
-                primary = dyn.primary,
-                onPrimary = dyn.onPrimary,
-                primaryContainer = dyn.primaryContainer,
-                onPrimaryContainer = dyn.onPrimaryContainer,
-                secondary = dyn.secondary,
-                onSecondary = dyn.onSecondary,
-                secondaryContainer = dyn.secondaryContainer,
-                onSecondaryContainer = dyn.onSecondaryContainer,
-                tertiary = dyn.tertiary,
-                onTertiary = dyn.onTertiary,
-                background = dyn.background,
-                onBackground = dyn.onBackground,
-                surface = dyn.surface,
-                onSurface = dyn.onSurface,
-                surfaceVariant = dyn.surfaceVariant,
-                onSurfaceVariant = dyn.onSurfaceVariant,
-                error = dyn.error,
-                onError = dyn.onError,
-            )
-        } else {
-            val dyn = dynamicLightColorScheme(context)
-            lightColorScheme(
-                primary = dyn.primary,
-                onPrimary = dyn.onPrimary,
-                primaryContainer = dyn.primaryContainer,
-                onPrimaryContainer = dyn.onPrimaryContainer,
-                secondary = dyn.secondary,
-                onSecondary = dyn.onSecondary,
-                secondaryContainer = dyn.secondaryContainer,
-                onSecondaryContainer = dyn.onSecondaryContainer,
-                tertiary = dyn.tertiary,
-                onTertiary = dyn.onTertiary,
-                background = dyn.background,
-                onBackground = dyn.onBackground,
-                surface = dyn.surface,
-                onSurface = dyn.onSurface,
-                surfaceVariant = dyn.surfaceVariant,
-                onSurfaceVariant = dyn.onSurfaceVariant,
-                error = dyn.error,
-                onError = dyn.onError,
-            )
-        }
-    } else if (darkTheme) {
-        darkColorScheme(
-            primary = Color(0xFF5AD1B8),
-            onPrimary = Color(0xFF00382E),
-            primaryContainer = Color(0xFF005143),
-            onPrimaryContainer = Color(0xFF7BF8DC),
-            background = Color(0xFF0B1219),
-            onBackground = Color(0xFFE1E6EB),
-            surface = Color(0xFF131D27),
-            onSurface = Color(0xFFE1E6EB),
-        )
-    } else {
-        lightColorScheme(
-            primary = Color(0xFF006B59),
-            onPrimary = Color(0xFFFFFFFF),
-            primaryContainer = Color(0xFF7BF8DC),
-            onPrimaryContainer = Color(0xFF002019),
-            background = Color(0xFFF5FBF8),
-            onBackground = Color(0xFF171D1B),
-            surface = Color(0xFFE9F2EE),
-            onSurface = Color(0xFF171D1B),
-        )
-    }
+    val tvColors = if (darkTheme) AuroraTvDarkColorScheme else AuroraTvLightColorScheme
 
     val tvTypography = Typography().let { base ->
         base.copy(

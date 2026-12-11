@@ -1,13 +1,19 @@
 // SPDX-FileCopyrightText: 2026 The TotalDrop Contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// TotalDrop's brand colours (the Aurora palette). The app follows the
-/// system's colours when the system offers them (Material You on Android
-/// 12+); these are the fallback and the colours of the logo itself, which
-/// never changes.
+/// TotalDrop's brand colours. The app follows the system's colours when the
+/// system offers them (Material You on Android 12+); the Aurora palette below
+/// is the fallback UI scheme, while the Beam Drop mark keeps its Monochrome
+/// Ink colours in every theme (ADR 0030).
 abstract final class Brand {
+  static const markLight = Color(0xFF14161D);
+  static const markDark = Color(0xFFF2F4F8);
+  static const markOnLight = Color(0xFFFFFFFF);
+  static const markOnDark = Color(0xFF14161D);
+
   static const paper = Color(0xFFF4F2FB);
   static const ink = Color(0xFF22184F);
   static const accent = Color(0xFF6D4AE0);
@@ -22,6 +28,23 @@ abstract final class Brand {
 
 const _display = 'BricolageGrotesque';
 const _body = 'AtkinsonHyperlegible';
+
+/// Transparent edge-to-edge system bars with icon brightness matching
+/// [brightness], for both screens with an AppBar and screens without one.
+SystemUiOverlayStyle systemOverlayStyleFor(Brightness brightness) {
+  final iconBrightness = brightness == Brightness.light
+      ? Brightness.dark
+      : Brightness.light;
+  return SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: iconBrightness,
+    statusBarBrightness: brightness,
+    systemStatusBarContrastEnforced: false,
+    systemNavigationBarColor: Colors.transparent,
+    systemNavigationBarDividerColor: Colors.transparent,
+    systemNavigationBarIconBrightness: iconBrightness,
+  );
+}
 
 /// The Aurora palette as a Material scheme, for when the system offers no
 /// colours of its own. Values are the design system's tokens: `bg`,
@@ -101,15 +124,22 @@ TextTheme _text(TextTheme base) {
 /// Every elevation is 0 and no surface takes the primary tint.
 ThemeData buildTheme(ColorScheme scheme) {
   final base = ThemeData(colorScheme: scheme, useMaterial3: true);
+  final overlayStyle = systemOverlayStyleFor(scheme.brightness);
   return base.copyWith(
     textTheme: _text(base.textTheme),
     scaffoldBackgroundColor: scheme.surface,
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {
+        TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
+      },
+    ),
     appBarTheme: AppBarTheme(
       centerTitle: false,
       elevation: 0,
       scrolledUnderElevation: 0,
       backgroundColor: scheme.surface,
       surfaceTintColor: Colors.transparent,
+      systemOverlayStyle: overlayStyle,
     ),
     cardTheme: const CardThemeData(
       elevation: 0,
@@ -179,6 +209,21 @@ ThemeData buildTheme(ColorScheme scheme) {
         ),
       ),
     ),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: SegmentedButton.styleFrom(
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        minimumSize: const Size(64, 48),
+        side: BorderSide(color: scheme.outline),
+        selectedBackgroundColor: scheme.secondaryContainer,
+        selectedForegroundColor: scheme.onSecondaryContainer,
+        textStyle: const TextStyle(
+          fontFamily: _body,
+          fontWeight: FontWeight.w700,
+          fontSize: 15,
+        ),
+      ),
+    ),
     inputDecorationTheme: InputDecorationTheme(
       border: const OutlineInputBorder(
         borderRadius: BorderRadius.all(Radius.circular(16)),
@@ -228,7 +273,14 @@ class SystemMotion extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!(MediaQuery.maybeDisableAnimationsOf(context) ?? false)) return child;
+    final theme = Theme.of(context);
+    Widget content = AnnotatedRegion<SystemUiOverlayStyle>(
+      value: systemOverlayStyleFor(theme.brightness),
+      child: child,
+    );
+    if (!(MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
+      return content;
+    }
     final icons = IconButtonTheme.of(context);
     return IconButtonTheme(
       data: IconButtonThemeData(
@@ -237,7 +289,7 @@ class SystemMotion extends StatelessWidget {
           animationDuration: Duration.zero,
         ),
       ),
-      child: child,
+      child: content,
     );
   }
 }

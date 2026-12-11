@@ -33,13 +33,13 @@ val abiVersionMultipliers = mapOf(
 
 android {
     namespace = "app.totaldrop.tv"
-    compileSdk = 35
+    compileSdk = 36
     ndkVersion = "28.0.13004108"
 
     defaultConfig {
         applicationId = "app.totaldrop.tv"
         minSdk = 31
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 14
         versionName = "0.3.0-beta.7"
     }
