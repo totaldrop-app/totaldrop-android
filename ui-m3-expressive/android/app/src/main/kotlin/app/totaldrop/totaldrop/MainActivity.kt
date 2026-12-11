@@ -151,6 +151,15 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onDestroy() {
+        if (isFinishing) {
+            TransferJob.onStop = null
+            TransferJob.end(this)
+            copier.clearAll()
+        }
+        super.onDestroy()
+    }
+
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         launches.detach()
         // Nothing would be left to end the job: end it, and its
