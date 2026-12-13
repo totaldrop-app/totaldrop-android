@@ -726,15 +726,16 @@ def verify_flutter_ime_insets_safe(content_or_path: str | Path) -> Tuple[bool, s
 
     vp_bottom = (
         r"(?:\bviewPadding\s*\.\s*bottom"
-        r"|\b(?:maybe)?[Vv]iewPaddingOf\s*\([^)]*\)\s*\??\.\s*bottom)\b"
+        r"|\b(?:maybeViewPaddingOf|viewPaddingOf)\s*\([^)]*\)\s*[?!]?\.\s*bottom)\b"
     )
     vi_bottom = (
         r"(?:\bviewInsets\s*\.\s*bottom"
-        r"|\b(?:maybe)?[Vv]iewInsetsOf\s*\([^)]*\)\s*\??\.\s*bottom)\b"
+        r"|\b(?:maybeViewInsetsOf|viewInsetsOf)\s*\([^)]*\)\s*[?!]?\.\s*bottom)\b"
     )
+    lhs_tail = r"(?:\s*!|\s*\?\?\s*[A-Za-z0-9_.]+)?(?:\s*\))*"
 
-    if re.search(rf"{vp_bottom}\s*\+[^;]*{vi_bottom}", code, re.DOTALL) or re.search(
-        rf"{vi_bottom}\s*\+[^;]*{vp_bottom}", code, re.DOTALL
+    if re.search(rf"{vp_bottom}{lhs_tail}\s*\+[^;]*{vi_bottom}", code, re.DOTALL) or re.search(
+        rf"{vi_bottom}{lhs_tail}\s*\+[^;]*{vp_bottom}", code, re.DOTALL
     ):
         return (
             False,
@@ -743,9 +744,9 @@ def verify_flutter_ime_insets_safe(content_or_path: str | Path) -> Tuple[bool, s
 
     reads_view_insets = bool(
         re.search(
-            r"\b(?:MediaQuery\s*\.\s*(?:maybe)?[Vv]iewInsetsOf\s*\("
+            r"\b(?:MediaQuery\s*\.\s*(?:maybeViewInsetsOf|viewInsetsOf)\s*\("
             r"|viewInsets\s*\.\s*bottom\b"
-            r"|MediaQuery\s*\.\s*(?:maybe)?[Oo]f\s*\([^)]*\)\s*\??\.\s*viewInsets\b)",
+            r"|MediaQuery\s*\.\s*(?:maybeOf|of)\s*\([^)]*\)\s*[?!]?\.\s*viewInsets\b)",
             code,
             re.DOTALL,
         )

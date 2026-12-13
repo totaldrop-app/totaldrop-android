@@ -468,6 +468,158 @@ class TestMaterial3AndInsetsInvariants(unittest.TestCase):
         ok, msg = verify_flutter_ime_insets_safe(guarded)
         self.assertTrue(ok, f"Expected pass for guarded Scaffold + maybeOf(context)?.viewInsets, got: {msg}")
 
+    def test_flutter_ime_insets_detects_dart3_null_unwrapped_additive_expressions(self) -> None:
+        additive_cases = [
+            (
+                "maybeViewPaddingOf + maybeViewInsetsOf",
+                """
+                Widget build(BuildContext context) {
+                  final bottom = (MediaQuery.maybeViewPaddingOf(context)?.bottom ?? 0.0) +
+                      (MediaQuery.maybeViewInsetsOf(context)?.bottom ?? 0.0);
+                  return Scaffold(
+                    resizeToAvoidBottomInset: false,
+                    body: Padding(padding: EdgeInsets.only(bottom: bottom), child: const Text('input')),
+                  );
+                }
+                """,
+            ),
+            (
+                "maybeViewInsetsOf + maybeViewPaddingOf reversed",
+                """
+                Widget build(BuildContext context) {
+                  final bottom = (MediaQuery.maybeViewInsetsOf(context)?.bottom ?? 0.0) +
+                      (MediaQuery.maybeViewPaddingOf(context)?.bottom ?? 0.0);
+                  return Scaffold(
+                    resizeToAvoidBottomInset: false,
+                    body: Padding(padding: EdgeInsets.only(bottom: bottom), child: const Text('input')),
+                  );
+                }
+                """,
+            ),
+            (
+                "mixed nullable maybeViewPaddingOf + non-nullable viewInsetsOf",
+                """
+                Widget build(BuildContext context) {
+                  final bottom = (MediaQuery.maybeViewPaddingOf(context)?.bottom ?? 0.0) +
+                      MediaQuery.viewInsetsOf(context).bottom;
+                  return Scaffold(
+                    resizeToAvoidBottomInset: false,
+                    body: Padding(padding: EdgeInsets.only(bottom: bottom), child: const Text('input')),
+                  );
+                }
+                """,
+            ),
+            (
+                "maybeOf viewPadding.bottom + maybeOf viewInsets.bottom",
+                """
+                Widget build(BuildContext context) {
+                  final bottom = (MediaQuery.maybeOf(context)?.viewPadding.bottom ?? 0.0) +
+                      (MediaQuery.maybeOf(context)?.viewInsets.bottom ?? 0.0);
+                  return Scaffold(
+                    resizeToAvoidBottomInset: false,
+                    body: Padding(padding: EdgeInsets.only(bottom: bottom), child: const Text('input')),
+                  );
+                }
+                """,
+            ),
+        ]
+        for label, snippet in additive_cases:
+            ok, msg = verify_flutter_ime_insets_safe(snippet)
+            self.assertFalse(ok, f"Expected additive double-padding failure for {label}, got: {msg}")
+            self.assertIn("additive", msg.lower())
+
+    def test_flutter_ime_insets_detects_null_assertion_operator(self) -> None:
+        bang_additive = """
+        Widget build(BuildContext context) {
+          final bottom = MediaQuery.maybeViewPaddingOf(context)!.bottom +
+              MediaQuery.maybeViewInsetsOf(context)!.bottom;
+          return Scaffold(
+            resizeToAvoidBottomInset: false,
+            body: Padding(padding: EdgeInsets.only(bottom: bottom), child: const Text('input')),
+          );
+        }
+        """
+        ok, msg = verify_flutter_ime_insets_safe(bang_additive)
+        self.assertFalse(ok, f"Expected failure for null-assertion additive insets, got: {msg}")
+        self.assertIn("additive", msg.lower())
+
+        bang_bottom_additive = """
+        Widget build(BuildContext context) {
+          final bottom = MediaQuery.maybeViewPaddingOf(context)?.bottom! +
+              MediaQuery.maybeViewInsetsOf(context)?.bottom!;
+          return Scaffold(
+            resizeToAvoidBottomInset: false,
+            body: Padding(padding: EdgeInsets.only(bottom: bottom), child: const Text('input')),
+          );
+        }
+        """
+        ok, msg = verify_flutter_ime_insets_safe(bang_bottom_additive)
+        self.assertFalse(ok, f"Expected failure for .bottom! additive insets, got: {msg}")
+
+        bang_maybe_of_scaffold = """
+        Widget build(BuildContext context) {
+          final insets = MediaQuery.maybeOf(context)!.viewInsets;
+          return Scaffold(
+            body: Padding(padding: EdgeInsets.only(bottom: insets.bottom), child: const Text('input')),
+          );
+        }
+        """
+        ok, msg = verify_flutter_ime_insets_safe(bang_maybe_of_scaffold)
+        self.assertFalse(ok, f"Expected failure for unguarded Scaffold + maybeOf(context)!.viewInsets, got: {msg}")
+        self.assertIn("Scaffold", msg)
+
+    def test_flutter_ime_insets_allows_safe_non_additive_nullable_controls(self) -> None:
+        safe_cases = [
+            (
+                "EdgeInsets.only separate named arguments",
+                """
+                Widget build(BuildContext context) {
+                  return Scaffold(
+                    resizeToAvoidBottomInset: false,
+                    body: Padding(
+                      padding: EdgeInsets.only(
+                        top: MediaQuery.maybeViewPaddingOf(context)?.bottom ?? 0.0,
+                        bottom: 8 + (MediaQuery.maybeViewInsetsOf(context)?.bottom ?? 0.0),
+                      ),
+                      child: const Text('input'),
+                    ),
+                  );
+                }
+                """,
+            ),
+            (
+                "math.max non-additive inset selection",
+                """
+                Widget build(BuildContext context) {
+                  final bottom = math.max(
+                    MediaQuery.maybeViewPaddingOf(context)?.bottom ?? 0.0,
+                    MediaQuery.maybeViewInsetsOf(context)?.bottom ?? 0.0,
+                  );
+                  return Scaffold(
+                    resizeToAvoidBottomInset: false,
+                    body: Padding(padding: EdgeInsets.only(bottom: bottom), child: const Text('input')),
+                  );
+                }
+                """,
+            ),
+            (
+                "separate statements",
+                """
+                Widget build(BuildContext context) {
+                  final nav = MediaQuery.maybeViewPaddingOf(context)?.bottom ?? 0.0;
+                  final ime = 8.0 + (MediaQuery.maybeViewInsetsOf(context)?.bottom ?? 0.0);
+                  return Scaffold(
+                    resizeToAvoidBottomInset: false,
+                    body: Column(children: [SizedBox(height: nav), SizedBox(height: ime)]),
+                  );
+                }
+                """,
+            ),
+        ]
+        for label, snippet in safe_cases:
+            ok, msg = verify_flutter_ime_insets_safe(snippet)
+            self.assertTrue(ok, f"Expected PASS for safe non-additive case ({label}), got: {msg}")
+
 
 class TestLifecycleAndPredictiveBackBoundary(unittest.TestCase):
     """Probes edge cases for predictive back cancellation and onDestroy teardown."""
