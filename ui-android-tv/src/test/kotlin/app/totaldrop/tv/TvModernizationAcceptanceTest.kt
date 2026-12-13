@@ -65,8 +65,17 @@ class TvModernizationAcceptanceTest {
         assertEquals(AuroraNight2, AuroraTvDarkColorScheme.surface)
         assertEquals(AuroraNight3, AuroraTvDarkColorScheme.surfaceVariant)
         assertEquals(AuroraMist, AuroraTvDarkColorScheme.onSurfaceVariant)
+        assertEquals(AuroraAccent, AuroraTvDarkColorScheme.primaryContainer)
+        assertEquals(AuroraPaper, AuroraTvDarkColorScheme.onPrimaryContainer)
+        assertEquals(AuroraNight2, AuroraTvDarkColorScheme.secondaryContainer)
+        assertEquals(AuroraPaper, AuroraTvDarkColorScheme.onSecondaryContainer)
         assertEquals(AuroraErrorDark, AuroraTvDarkColorScheme.error)
         assertEquals(AuroraOnErrorDark, AuroraTvDarkColorScheme.onError)
+        assertNotEquals(
+            "Dark background must differ from surface",
+            AuroraTvDarkColorScheme.background,
+            AuroraTvDarkColorScheme.surface,
+        )
         assertNotEquals(
             "Dark surfaceVariant must differ from surface for nested input/card contrast",
             AuroraTvDarkColorScheme.surface,
@@ -77,6 +86,21 @@ class TvModernizationAcceptanceTest {
             AuroraTvDarkColorScheme.background,
             AuroraTvDarkColorScheme.surfaceVariant,
         )
+        assertNotEquals(
+            "Dark primaryContainer must differ from surface for hero code and verification banners",
+            AuroraTvDarkColorScheme.primaryContainer,
+            AuroraTvDarkColorScheme.surface,
+        )
+        assertNotEquals(
+            "Dark primaryContainer must differ from surfaceVariant for filled vs empty code slots",
+            AuroraTvDarkColorScheme.primaryContainer,
+            AuroraTvDarkColorScheme.surfaceVariant,
+        )
+        assertNotEquals(
+            "Dark secondaryContainer must differ from background for App Link status banner contrast",
+            AuroraTvDarkColorScheme.secondaryContainer,
+            AuroraTvDarkColorScheme.background,
+        )
 
         assertEquals(AuroraPaper, AuroraTvLightColorScheme.background)
         assertEquals(AuroraInk, AuroraTvLightColorScheme.onBackground)
@@ -84,8 +108,17 @@ class TvModernizationAcceptanceTest {
         assertEquals(AuroraInk, AuroraTvLightColorScheme.onSurface)
         assertEquals(AuroraMist2, AuroraTvLightColorScheme.surfaceVariant)
         assertEquals(AuroraMuted, AuroraTvLightColorScheme.onSurfaceVariant)
+        assertEquals(AuroraAccent, AuroraTvLightColorScheme.primaryContainer)
+        assertEquals(AuroraPaper, AuroraTvLightColorScheme.onPrimaryContainer)
+        assertEquals(AuroraMist2, AuroraTvLightColorScheme.secondaryContainer)
+        assertEquals(AuroraInk, AuroraTvLightColorScheme.onSecondaryContainer)
         assertEquals(AuroraErrorLight, AuroraTvLightColorScheme.error)
         assertEquals(AuroraOnErrorLight, AuroraTvLightColorScheme.onError)
+        assertNotEquals(
+            "Light background must differ from surface",
+            AuroraTvLightColorScheme.background,
+            AuroraTvLightColorScheme.surface,
+        )
         assertNotEquals(
             "Light surfaceVariant must differ from surface for nested input/card contrast",
             AuroraTvLightColorScheme.surface,
@@ -95,6 +128,21 @@ class TvModernizationAcceptanceTest {
             "Light surfaceVariant must differ from background for companion card contrast",
             AuroraTvLightColorScheme.background,
             AuroraTvLightColorScheme.surfaceVariant,
+        )
+        assertNotEquals(
+            "Light primaryContainer must differ from surface for hero code and verification banners",
+            AuroraTvLightColorScheme.primaryContainer,
+            AuroraTvLightColorScheme.surface,
+        )
+        assertNotEquals(
+            "Light primaryContainer must differ from surfaceVariant for filled vs empty code slots",
+            AuroraTvLightColorScheme.primaryContainer,
+            AuroraTvLightColorScheme.surfaceVariant,
+        )
+        assertNotEquals(
+            "Light secondaryContainer must differ from background for App Link status banner contrast",
+            AuroraTvLightColorScheme.secondaryContainer,
+            AuroraTvLightColorScheme.background,
         )
     }
 }

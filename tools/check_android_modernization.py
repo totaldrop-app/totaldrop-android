@@ -43,7 +43,9 @@ TOOLS_NS = "http://schemas.android.com/tools"
 def parse_xml_file_or_string(content_or_path: str | Path) -> ET.Element:
     """Parses XML from a file path or raw string."""
     if isinstance(content_or_path, Path) or (
-        isinstance(content_or_path, str) and os.path.exists(content_or_path)
+        isinstance(content_or_path, str)
+        and "\n" not in content_or_path
+        and os.path.exists(content_or_path)
     ):
         path = Path(content_or_path)
         return ET.parse(path).getroot()
@@ -53,134 +55,356 @@ def parse_xml_file_or_string(content_or_path: str | Path) -> ET.Element:
 def read_file_or_string(content_or_path: str | Path) -> str:
     """Reads text from file path or returns string directly."""
     if isinstance(content_or_path, Path) or (
-        isinstance(content_or_path, str) and os.path.exists(content_or_path)
+        isinstance(content_or_path, str)
+        and "\n" not in content_or_path
+        and os.path.exists(content_or_path)
     ):
         return Path(content_or_path).read_text(encoding="utf-8")
     return str(content_or_path)
 
 
+def _is_raw_string_prefix(text: str, idx: int) -> bool:
+    """Returns True when `text[idx]` is a standalone Dart raw-string `r` prefix before quotes."""
+    if idx < 0 or idx >= len(text) or text[idx] != "r":
+        return False
+    if idx > 0 and (text[idx - 1].isalnum() or text[idx - 1] == "_"):
+        return False
+    return idx + 1 < len(text) and text[idx + 1] in ('"', "'")
+
+
 def strip_c_style_comments(text: str) -> str:
-    """Strips `//` line comments and `/* ... */` block comments while preserving string literals."""
+    """Strips `//` line comments and nested `/* /* ... */ */` block comments while preserving string literals."""
     out: List[str] = []
     i = 0
     n = len(text)
-    in_single = False
-    in_double = False
-    in_triple_double = False
 
     while i < n:
         ch = text[i]
         nxt = text[i + 1] if i + 1 < n else ""
 
-        if in_triple_double:
-            if text[i : i + 3] == '"""':
-                out.append('"""')
-                i += 3
-                in_triple_double = False
-            else:
-                out.append(ch)
+        # Raw Dart strings: r"""...""", r'''...''', r"...", r'...'
+        if _is_raw_string_prefix(text, i):
+            q_start = i + 1
+            if text[q_start : q_start + 3] in ('"""', "'''"):
+                delim = text[q_start : q_start + 3]
+                out.append("r" + delim)
+                i = q_start + 3
+                while i < n:
+                    if text[i : i + 3] == delim:
+                        out.append(delim)
+                        i += 3
+                        break
+                    out.append(text[i])
+                    i += 1
+                continue
+            delim = text[q_start]
+            out.append("r" + delim)
+            i = q_start + 1
+            while i < n:
+                out.append(text[i])
+                if text[i] == delim:
+                    i += 1
+                    break
                 i += 1
             continue
 
-        if in_double:
-            out.append(ch)
-            if ch == "\\" and i + 1 < n:
-                out.append(nxt)
-                i += 2
-                continue
-            if ch == '"':
-                in_double = False
-            i += 1
-            continue
-
-        if in_single:
-            out.append(ch)
-            if ch == "\\" and i + 1 < n:
-                out.append(nxt)
-                i += 2
-                continue
-            if ch == "'":
-                in_single = False
-            i += 1
-            continue
-
-        # Not inside a string literal
-        if text[i : i + 3] == '"""':
-            out.append('"""')
+        # Triple-quoted strings (Kotlin raw strings """...""" and Dart """...""" / '''...''')
+        if text[i : i + 3] in ('"""', "'''"):
+            delim = text[i : i + 3]
+            out.append(delim)
             i += 3
-            in_triple_double = True
-        elif ch == '"':
+            while i < n:
+                if text[i : i + 3] == delim:
+                    out.append(delim)
+                    i += 3
+                    break
+                if delim == "'''" and text[i] == "\\" and i + 1 < n:
+                    out.append(text[i : i + 2])
+                    i += 2
+                    continue
+                out.append(text[i])
+                i += 1
+            continue
+
+        # Standard single- or double-quoted strings
+        if ch in ('"', "'"):
+            delim = ch
             out.append(ch)
             i += 1
-            in_double = True
-        elif ch == "'":
-            out.append(ch)
-            i += 1
-            in_single = True
-        elif ch == "/" and nxt == "/":
+            while i < n:
+                c = text[i]
+                out.append(c)
+                if c == "\\" and i + 1 < n:
+                    out.append(text[i + 1])
+                    i += 2
+                    continue
+                i += 1
+                if c == delim:
+                    break
+            continue
+
+        # Single-line comment
+        if ch == "/" and nxt == "/":
             i += 2
             while i < n and text[i] != "\n":
                 i += 1
-        elif ch == "/" and nxt == "*":
+            continue
+
+        # Nested block comment (`/* /* ... */ */` for Kotlin / Gradle .kts parity)
+        if ch == "/" and nxt == "*":
+            depth = 1
             i += 2
-            while i < n - 1 and not (text[i] == "*" and text[i + 1] == "/"):
-                if text[i] == "\n":
-                    out.append("\n")
-                i += 1
-            i = min(n, i + 2)
+            while i < n and depth > 0:
+                if text[i] == "/" and i + 1 < n and text[i + 1] == "*":
+                    depth += 1
+                    i += 2
+                elif text[i] == "*" and i + 1 < n and text[i + 1] == "/":
+                    depth -= 1
+                    i += 2
+                else:
+                    if text[i] == "\n":
+                        out.append("\n")
+                    i += 1
             out.append(" ")
-        else:
-            out.append(ch)
-            i += 1
+            continue
+
+        out.append(ch)
+        i += 1
 
     return "".join(out)
 
 
-def _extract_braced_block(code: str, open_brace_index: int) -> Optional[Tuple[str, int]]:
-    """Extracts the substring inside a brace-balanced `{ ... }` block starting at `open_brace_index`.
-
-    Returns `(inner_text, close_brace_index)` or `None` if unbalanced.
-    """
-    if open_brace_index < 0 or open_brace_index >= len(code) or code[open_brace_index] != "{":
-        return None
-    depth = 0
-    i = open_brace_index
+def _mask_string_literals(code: str) -> str:
+    """Replaces interior non-newline characters of string literals with spaces to prevent syntax spoofing."""
+    out: List[str] = []
+    i = 0
     n = len(code)
-    in_single = False
-    in_double = False
 
     while i < n:
         ch = code[i]
-        if in_double:
-            if ch == "\\" and i + 1 < n:
-                i += 2
+
+        if _is_raw_string_prefix(code, i):
+            q_start = i + 1
+            if code[q_start : q_start + 3] in ('"""', "'''"):
+                delim = code[q_start : q_start + 3]
+                out.append("r" + delim)
+                i = q_start + 3
+                while i < n:
+                    if code[i : i + 3] == delim:
+                        out.append(delim)
+                        i += 3
+                        break
+                    out.append("\n" if code[i] == "\n" else " ")
+                    i += 1
                 continue
-            if ch == '"':
-                in_double = False
-            i += 1
-            continue
-        if in_single:
-            if ch == "\\" and i + 1 < n:
-                i += 2
-                continue
-            if ch == "'":
-                in_single = False
-            i += 1
+            delim = code[q_start]
+            out.append("r" + delim)
+            i = q_start + 1
+            while i < n:
+                if code[i] == delim:
+                    out.append(delim)
+                    i += 1
+                    break
+                out.append("\n" if code[i] == "\n" else " ")
+                i += 1
             continue
 
+        if code[i : i + 3] in ('"""', "'''"):
+            delim = code[i : i + 3]
+            out.append(delim)
+            i += 3
+            while i < n:
+                if code[i : i + 3] == delim:
+                    out.append(delim)
+                    i += 3
+                    break
+                if delim == "'''" and code[i] == "\\" and i + 1 < n:
+                    out.append("  ")
+                    i += 2
+                    continue
+                out.append("\n" if code[i] == "\n" else " ")
+                i += 1
+            continue
+
+        if ch in ('"', "'"):
+            delim = ch
+            out.append(delim)
+            i += 1
+            while i < n:
+                c = code[i]
+                if c == "\\" and i + 1 < n:
+                    out.append(" ")
+                    out.append("\n" if code[i + 1] == "\n" else " ")
+                    i += 2
+                    continue
+                if c == delim:
+                    out.append(delim)
+                    i += 1
+                    break
+                out.append("\n" if c == "\n" else " ")
+                i += 1
+            continue
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out)
+
+
+def strip_toml_comments(text: str) -> str:
+    """Strips TOML `#` line comments while preserving basic and literal string values."""
+    out: List[str] = []
+    i = 0
+    n = len(text)
+
+    while i < n:
+        ch = text[i]
+        if text[i : i + 3] == '"""':
+            out.append('"""')
+            i += 3
+            while i < n:
+                if text[i] == "\\" and i + 1 < n:
+                    out.append(text[i : i + 2])
+                    i += 2
+                    continue
+                if text[i : i + 3] == '"""':
+                    out.append('"""')
+                    i += 3
+                    break
+                out.append(text[i])
+                i += 1
+            continue
+        if text[i : i + 3] == "'''":
+            out.append("'''")
+            i += 3
+            while i < n:
+                if text[i : i + 3] == "'''":
+                    out.append("'''")
+                    i += 3
+                    break
+                out.append(text[i])
+                i += 1
+            continue
         if ch == '"':
-            in_double = True
-        elif ch == "'":
-            in_single = True
-        elif ch == "{":
+            out.append(ch)
+            i += 1
+            while i < n:
+                c = text[i]
+                out.append(c)
+                if c == "\\" and i + 1 < n:
+                    out.append(text[i + 1])
+                    i += 2
+                    continue
+                i += 1
+                if c == '"':
+                    break
+            continue
+        if ch == "'":
+            out.append(ch)
+            i += 1
+            while i < n:
+                c = text[i]
+                out.append(c)
+                i += 1
+                if c == "'":
+                    break
+            continue
+        if ch == "#":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        out.append(ch)
+        i += 1
+
+    return "".join(out)
+
+
+def _extract_balanced_block(
+    code: str,
+    open_index: int,
+    open_ch: str,
+    close_ch: str,
+) -> Optional[Tuple[str, int]]:
+    """Extracts the substring inside a balanced delimiter pair starting at `open_index`.
+
+    Respects single-, double-, triple-, and raw-quoted string literals so braces/parens
+    inside strings (e.g. Kotlin `\"\"\"hello \" } world\"\"\"`) never break balancing.
+    Returns `(inner_text, close_index)` or `None` if unbalanced.
+    """
+    if open_index < 0 or open_index >= len(code) or code[open_index] != open_ch:
+        return None
+    depth = 0
+    i = open_index
+    n = len(code)
+
+    while i < n:
+        ch = code[i]
+
+        if _is_raw_string_prefix(code, i):
+            q_start = i + 1
+            if code[q_start : q_start + 3] in ('"""', "'''"):
+                delim = code[q_start : q_start + 3]
+                i = q_start + 3
+                while i < n:
+                    if code[i : i + 3] == delim:
+                        i += 3
+                        break
+                    i += 1
+                continue
+            delim = code[q_start]
+            i = q_start + 1
+            while i < n:
+                if code[i] == delim:
+                    i += 1
+                    break
+                i += 1
+            continue
+
+        if code[i : i + 3] in ('"""', "'''"):
+            delim = code[i : i + 3]
+            i += 3
+            while i < n:
+                if code[i : i + 3] == delim:
+                    i += 3
+                    break
+                if delim == "'''" and code[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                i += 1
+            continue
+
+        if ch in ('"', "'"):
+            delim = ch
+            i += 1
+            while i < n:
+                c = code[i]
+                if c == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                i += 1
+                if c == delim:
+                    break
+            continue
+
+        if ch == open_ch:
             depth += 1
-        elif ch == "}":
+        elif ch == close_ch:
             depth -= 1
             if depth == 0:
-                return code[open_brace_index + 1 : i], i
+                return code[open_index + 1 : i], i
         i += 1
 
     return None
+
+
+def _extract_braced_block(code: str, open_brace_index: int) -> Optional[Tuple[str, int]]:
+    """Extracts the substring inside a brace-balanced `{ ... }` block starting at `open_brace_index`."""
+    return _extract_balanced_block(code, open_brace_index, "{", "}")
+
+
+def _extract_paren_block(code: str, open_paren_index: int) -> Optional[Tuple[str, int]]:
+    """Extracts the substring inside a paren-balanced `( ... )` block starting at `open_paren_index`."""
+    return _extract_balanced_block(code, open_paren_index, "(", ")")
 
 
 def _extract_kotlin_method_body(code: str, method_name: str) -> Optional[str]:
@@ -327,7 +551,7 @@ def verify_gradle_sdk_versions(
     expected_min: int,
 ) -> Tuple[bool, Dict[str, Optional[int]]]:
     """Verifies targetSdk, compileSdk, and minSdk versions in a Gradle script."""
-    text = strip_c_style_comments(read_file_or_string(content_or_path))
+    text = _mask_string_literals(strip_c_style_comments(read_file_or_string(content_or_path)))
 
     # Patterns for Groovy & Kotlin DSL:
     # compileSdk = 36 or compileSdkVersion 36 or compileSdkVersion = 36
@@ -354,23 +578,41 @@ def verify_gradle_sdk_versions(
 
 
 def verify_gradle_use_legacy_packaging_false(content_or_path: str | Path) -> Tuple[bool, str]:
-    """Verifies packaging.jniLibs.useLegacyPackaging = false is set in active (uncommented) Gradle code."""
-    code = strip_c_style_comments(read_file_or_string(content_or_path))
+    """Verifies packaging.jniLibs.useLegacyPackaging = false is active and never overridden to true."""
+    code = _mask_string_literals(strip_c_style_comments(read_file_or_string(content_or_path)))
+
+    found_false = False
+    found_true = False
 
     for match in re.finditer(r"\bjniLibs\s*\{", code):
         block = _extract_braced_block(code, match.end() - 1)
-        if block is not None and re.search(r"\buseLegacyPackaging\s*=\s*false\b", block[0]):
-            return True, "packaging.jniLibs.useLegacyPackaging = false verified"
+        if block is None:
+            continue
+        for assign in re.finditer(r"\buseLegacyPackaging\s*=\s*(true|false)\b", block[0]):
+            if assign.group(1) == "true":
+                found_true = True
+            else:
+                found_false = True
 
-    if re.search(r"\bjniLibs\.useLegacyPackaging\s*=\s*false\b", code):
-        return True, "jniLibs.useLegacyPackaging = false verified"
+    for assign in re.finditer(r"\bjniLibs\s*\.\s*useLegacyPackaging\s*=\s*(true|false)\b", code):
+        if assign.group(1) == "true":
+            found_true = True
+        else:
+            found_false = True
 
+    if found_true:
+        return (
+            False,
+            "Active jniLibs.useLegacyPackaging = true detected (incompatible with 16 KB uncompressed alignment)",
+        )
+    if found_false:
+        return True, "packaging.jniLibs.useLegacyPackaging = false verified"
     return False, "packaging.jniLibs.useLegacyPackaging = false is missing"
 
 
 def verify_cargokit_gradle(content_or_path: str | Path) -> Tuple[bool, str]:
     """Verifies Cargokit plugin build.gradle compileSdkVersion 36 and minSdkVersion 19."""
-    text = strip_c_style_comments(read_file_or_string(content_or_path))
+    text = _mask_string_literals(strip_c_style_comments(read_file_or_string(content_or_path)))
     compile_match = re.search(r"\bcompileSdkVersion\s+(\d+)\b", text)
     min_match = re.search(r"\bminSdkVersion\s+(\d+)\b", text)
 
@@ -408,7 +650,7 @@ AURORA_BRAND_TOKENS = {
 
 def verify_tv_aurora_theme_integrity(content_or_path: str | Path) -> Tuple[bool, List[str]]:
     """Verifies TV enforces the high-contrast Aurora TV Dark palette without dynamic wallpaper extraction."""
-    code = strip_c_style_comments(read_file_or_string(content_or_path))
+    code = _mask_string_literals(strip_c_style_comments(read_file_or_string(content_or_path)))
     errors = []
 
     # Check that dynamicDarkColorScheme is NOT used for TV theme
@@ -433,7 +675,7 @@ def verify_tv_aurora_theme_integrity(content_or_path: str | Path) -> Tuple[bool,
 
 def verify_tv_overscan_padding(content_or_path: str | Path) -> Tuple[bool, str]:
     """Verifies Android TV root layout specifies mandatory 5% overscan margin (24-48dp padding)."""
-    code = strip_c_style_comments(read_file_or_string(content_or_path))
+    code = _mask_string_literals(strip_c_style_comments(read_file_or_string(content_or_path)))
     match = re.search(r"padding\([^)]*(?:48\.dp|32\.dp|24\.dp)[^)]*\)", code)
     if match:
         return True, f"Found TV overscan safe padding: {match.group(0)}"
@@ -442,7 +684,7 @@ def verify_tv_overscan_padding(content_or_path: str | Path) -> Tuple[bool, str]:
 
 def verify_flutter_m3_theme_integrity(content_or_path: str | Path) -> Tuple[bool, List[str]]:
     """Verifies Flutter M3 Expressive theme tokens and settings."""
-    code = strip_c_style_comments(read_file_or_string(content_or_path))
+    code = _mask_string_literals(strip_c_style_comments(read_file_or_string(content_or_path)))
     errors = []
 
     if "useMaterial3: true" not in code:
@@ -460,13 +702,66 @@ def verify_flutter_m3_theme_integrity(content_or_path: str | Path) -> Tuple[bool
     return True, ["Material 3 Expressive theme integrity verified"]
 
 
+def _top_level_arg_text(args: str) -> str:
+    """Returns only depth-0 characters of a call argument list, replacing nested `(...)`/`{...}`/`[...]` with spaces."""
+    out: List[str] = []
+    depth = 0
+    for ch in args:
+        if ch in "({[":
+            depth += 1
+            out.append(" ")
+        elif ch in ")}]":
+            depth = max(0, depth - 1)
+            out.append(" ")
+        elif depth == 0:
+            out.append(ch)
+        else:
+            out.append("\n" if ch == "\n" else " ")
+    return "".join(out)
+
+
 def verify_flutter_ime_insets_safe(content_or_path: str | Path) -> Tuple[bool, str]:
-    """Verifies a Flutter file does not double-pad viewPadding.bottom and viewInsets.bottom."""
-    code = strip_c_style_comments(read_file_or_string(content_or_path))
-    if re.search(r"viewPadding\.bottom\s*\+\s*[^\n;]*viewInsets\.bottom", code) or re.search(
-        r"viewInsets\.bottom\s*\+\s*[^\n;]*viewPadding\.bottom", code
+    """Verifies a Flutter file does not double-pad IME insets via additive padding or Scaffold auto-resize."""
+    code = _mask_string_literals(strip_c_style_comments(read_file_or_string(content_or_path)))
+
+    vp_bottom = (
+        r"(?:\bviewPadding\s*\.\s*bottom"
+        r"|\b(?:maybe)?[Vv]iewPaddingOf\s*\([^)]*\)\s*\??\.\s*bottom)\b"
+    )
+    vi_bottom = (
+        r"(?:\bviewInsets\s*\.\s*bottom"
+        r"|\b(?:maybe)?[Vv]iewInsetsOf\s*\([^)]*\)\s*\??\.\s*bottom)\b"
+    )
+
+    if re.search(rf"{vp_bottom}\s*\+[^;]*{vi_bottom}", code, re.DOTALL) or re.search(
+        rf"{vi_bottom}\s*\+[^;]*{vp_bottom}", code, re.DOTALL
     ):
-        return False, "Found double-padding anti-pattern (viewPadding.bottom + viewInsets.bottom)"
+        return (
+            False,
+            "Found additive IME double-padding anti-pattern (viewPadding bottom + viewInsets bottom)",
+        )
+
+    reads_view_insets = bool(
+        re.search(
+            r"\b(?:MediaQuery\s*\.\s*(?:maybe)?viewInsetsOf\s*\("
+            r"|viewInsets\s*\.\s*bottom\b"
+            r"|MediaQuery\s*\.\s*(?:maybe)?of\s*\([^)]*\)\s*\??\.\s*viewInsets\b)",
+            code,
+            re.DOTALL,
+        )
+    )
+    if reads_view_insets:
+        for match in re.finditer(r"\bScaffold\s*\(", code):
+            paren = _extract_paren_block(code, match.end() - 1)
+            if paren is None:
+                continue
+            top_args = _top_level_arg_text(paren[0])
+            if not re.search(r"\bresizeToAvoidBottomInset\s*:\s*false\b", top_args):
+                return (
+                    False,
+                    "Found Scaffold with resizeToAvoidBottomInset enabled alongside manual MediaQuery viewInsets reading",
+                )
+
     return True, "No double-padding of keyboard insets detected"
 
 
@@ -488,6 +783,109 @@ def verify_flutter_ui_ime_insets_safe(ui_dir: Path) -> Tuple[bool, List[str]]:
     if violations:
         return False, violations
     return True, [f"Scanned {len(dart_files)} Flutter UI files; no IME double-padding detected"]
+
+
+def _brace_depth_at(code: str, target_index: int) -> int:
+    """Returns brace nesting depth at `target_index` in comment-stripped, string-masked code."""
+    depth = 0
+    for i in range(min(target_index, len(code))):
+        if code[i] == "{":
+            depth += 1
+        elif code[i] == "}":
+            depth = max(0, depth - 1)
+    return depth
+
+
+def _has_unconditional_top_level_return(block: str) -> bool:
+    """Returns True if `block` contains a depth-0 unconditional `return` statement."""
+    i = 0
+    n = len(block)
+    at_stmt_start = True
+    pending_control_flow = False
+
+    while i < n:
+        ch = block[i]
+        if ch in " \t\r":
+            i += 1
+            continue
+        if ch in "\n;":
+            if ch == ";":
+                pending_control_flow = False
+            at_stmt_start = True
+            i += 1
+            continue
+        if ch == "{":
+            extracted = _extract_braced_block(block, i)
+            if extracted is None:
+                return False
+            i = extracted[1] + 1
+            at_stmt_start = True
+            pending_control_flow = False
+            continue
+        if ch == "(":
+            extracted = _extract_paren_block(block, i)
+            if extracted is None:
+                return False
+            i = extracted[1] + 1
+            at_stmt_start = False
+            continue
+        if ch.isalpha() or ch == "_":
+            start = i
+            while i < n and (block[i].isalnum() or block[i] == "_"):
+                i += 1
+            word = block[start:i]
+            if word == "return":
+                if at_stmt_start and not pending_control_flow:
+                    return True
+                at_stmt_start = False
+                pending_control_flow = False
+                continue
+            if word in ("if", "while", "for", "catch"):
+                j = i
+                while j < n and block[j].isspace():
+                    j += 1
+                if j < n and block[j] == "(":
+                    paren = _extract_paren_block(block, j)
+                    if paren is None:
+                        return False
+                    k = paren[1] + 1
+                    while k < n and block[k].isspace():
+                        k += 1
+                    if k < n and block[k] == "{":
+                        brace = _extract_braced_block(block, k)
+                        if brace is None:
+                            return False
+                        i = brace[1] + 1
+                        at_stmt_start = True
+                        pending_control_flow = False
+                    else:
+                        i = paren[1] + 1
+                        at_stmt_start = True
+                        pending_control_flow = True
+                    continue
+            if word in ("else", "do"):
+                k = i
+                while k < n and block[k].isspace():
+                    k += 1
+                if k < n and block[k] == "{":
+                    brace = _extract_braced_block(block, k)
+                    if brace is None:
+                        return False
+                    i = brace[1] + 1
+                    at_stmt_start = True
+                    pending_control_flow = False
+                else:
+                    at_stmt_start = True
+                    pending_control_flow = True
+                continue
+            if pending_control_flow:
+                pending_control_flow = False
+            at_stmt_start = False
+            continue
+        at_stmt_start = False
+        i += 1
+
+    return False
 
 
 def _statements_guarded_by_is_finishing(body: str, required_tokens: Tuple[str, ...]) -> bool:
@@ -515,23 +913,37 @@ def _statements_guarded_by_is_finishing(body: str, required_tokens: Tuple[str, .
         ):
             return True
 
-    # Pattern B: early-return guard `if (!isFinishing) { ... return ... }` or `if (!isFinishing) return`
+    # Pattern B: top-level early-return guard `if (!isFinishing) { ... return ... }` (with a
+    # brace-balanced block containing a depth-0 unconditional `return`) or `if (!isFinishing) return`
     # appearing strictly before every required token.
-    early_match = re.search(r"\bif\s*\(\s*!\s*isFinishing\s*\)\s*(?:\{[^}]*\breturn\b[^}]*\}|\breturn\b)", body, re.DOTALL)
-    if early_match:
-        before = body[: early_match.start()]
-        after = body[early_match.end() :]
-        if all(tok not in before for tok in required_tokens) and all(
-            tok in after for tok in required_tokens
-        ):
-            return True
+    for early_match in re.finditer(r"\bif\s*\(\s*!\s*isFinishing\s*\)", body):
+        if _brace_depth_at(body, early_match.start()) != 0:
+            continue
+        pos = early_match.end()
+        while pos < len(body) and body[pos].isspace():
+            pos += 1
+        early_end: Optional[int] = None
+        if pos < len(body) and body[pos] == "{":
+            block = _extract_braced_block(body, pos)
+            if block is not None and _has_unconditional_top_level_return(block[0]):
+                early_end = block[1] + 1
+        elif re.match(r"return\b", body[pos:]):
+            early_end = pos + len("return")
+
+        if early_end is not None:
+            before = body[: early_match.start()]
+            after = body[early_end:]
+            if all(tok not in before for tok in required_tokens) and all(
+                tok in after for tok in required_tokens
+            ):
+                return True
 
     return False
 
 
 def verify_lifecycle_teardown_guard(content_or_path: str | Path) -> Tuple[bool, str]:
     """Verifies onDestroy() guards teardown with isFinishing and cleanUpFlutterEngine() does not bypass it."""
-    code = strip_c_style_comments(read_file_or_string(content_or_path))
+    code = _mask_string_literals(strip_c_style_comments(read_file_or_string(content_or_path)))
 
     on_destroy_body = _extract_kotlin_method_body(code, "onDestroy")
     if on_destroy_body is None:
@@ -549,15 +961,19 @@ def verify_lifecycle_teardown_guard(content_or_path: str | Path) -> Tuple[bool, 
 
     cleanup_body = _extract_kotlin_method_body(code, "cleanUpFlutterEngine")
     if cleanup_body is not None:
-        touches_transfer = [
-            tok for tok in ("TransferJob.end", "TransferJob.onStop") if tok in cleanup_body
+        # Detaching TransferJob.onStop = null is allowed (and required so a dead engine is not
+        # leaked and StopTransferReceiver falls back to TransferJob.end()), whereas unguarded
+        # TransferJob.end() or copier.clearAll() tears down active transfers/staged files.
+        touches_teardown = [
+            tok for tok in ("TransferJob.end", "copier.clearAll") if tok in cleanup_body
         ]
-        if touches_transfer and not _statements_guarded_by_is_finishing(
-            cleanup_body, tuple(touches_transfer)
+        if touches_teardown and not _statements_guarded_by_is_finishing(
+            cleanup_body, tuple(touches_teardown)
         ):
             return (
                 False,
-                "cleanUpFlutterEngine() unconditionally calls TransferJob teardown without isFinishing guard",
+                "cleanUpFlutterEngine() unconditionally calls teardown "
+                f"({', '.join(touches_teardown)}) without isFinishing guard",
             )
 
     return True, "onDestroy() properly guards TransferJob.end() and copier.clearAll() with isFinishing"
@@ -565,7 +981,7 @@ def verify_lifecycle_teardown_guard(content_or_path: str | Path) -> Tuple[bool, 
 
 def verify_system_bar_contrast_enforcement(content_or_path: str | Path) -> Dict[str, bool]:
     """Verifies presence of systemStatusBarContrastEnforced: false and systemNavigationBarContrastEnforced: false."""
-    code = strip_c_style_comments(read_file_or_string(content_or_path))
+    code = _mask_string_literals(strip_c_style_comments(read_file_or_string(content_or_path)))
     return {
         "status_bar_contrast_disabled": bool(re.search(r"systemStatusBarContrastEnforced:\s*false", code)),
         "nav_bar_contrast_disabled": bool(re.search(r"systemNavigationBarContrastEnforced:\s*false", code)),
@@ -573,8 +989,8 @@ def verify_system_bar_contrast_enforcement(content_or_path: str | Path) -> Dict[
 
 
 def verify_standalone_cargo_16kb_page_size(content_or_path: str | Path) -> Tuple[bool, str]:
-    """Verifies that 16 KB ELF alignment link arguments are configured in Cargo config."""
-    text = read_file_or_string(content_or_path)
+    """Verifies that 16 KB ELF alignment link arguments are configured in active Cargo TOML config."""
+    text = strip_toml_comments(read_file_or_string(content_or_path))
     has_max = "max-page-size=16384" in text
     has_common = "common-page-size=16384" in text
     if has_max and has_common:

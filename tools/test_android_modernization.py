@@ -12,6 +12,7 @@ from pathlib import Path
 
 from check_android_modernization import (
     REPO_ROOT,
+    _extract_braced_block,
     run_workspace_audit,
     verify_cargokit_gradle,
     verify_flutter_ime_insets_safe,
@@ -196,6 +197,36 @@ class TestGradleBuildConfigurations(unittest.TestCase):
         ok, _ = verify_gradle_use_legacy_packaging_false(block_commented)
         self.assertFalse(ok, "Block-commented config must not satisfy useLegacyPackaging = false")
 
+        nested_block_commented = """
+        /* outer /* inner */ packaging { jniLibs { useLegacyPackaging = false } } */
+        """
+        ok, _ = verify_gradle_use_legacy_packaging_false(nested_block_commented)
+        self.assertFalse(ok, "Nested Kotlin block comment must not satisfy useLegacyPackaging = false")
+
+    def test_use_legacy_packaging_rejects_string_spoof_and_true_override(self) -> None:
+        string_spoof = 'val fake = "jniLibs { useLegacyPackaging = false }"\n'
+        ok, _ = verify_gradle_use_legacy_packaging_false(string_spoof)
+        self.assertFalse(ok, "String literal must not satisfy useLegacyPackaging = false")
+
+        overridden_to_true = """
+        packaging {
+            jniLibs {
+                useLegacyPackaging = false
+                useLegacyPackaging = true
+            }
+        }
+        """
+        ok, msg = verify_gradle_use_legacy_packaging_false(overridden_to_true)
+        self.assertFalse(ok, "Active useLegacyPackaging = true override must be rejected")
+        self.assertIn("true", msg)
+
+        dotted_override = """
+        packaging.jniLibs.useLegacyPackaging = false
+        packaging.jniLibs.useLegacyPackaging = true
+        """
+        ok, _ = verify_gradle_use_legacy_packaging_false(dotted_override)
+        self.assertFalse(ok, "Dotted useLegacyPackaging = true override must be rejected")
+
     def test_live_tv_gradle_modernization(self) -> None:
         tv_gradle = REPO_ROOT / "ui-android-tv/build.gradle.kts"
         ok_sdk, versions = verify_gradle_sdk_versions(
@@ -286,6 +317,88 @@ class TestMaterial3AndInsetsInvariants(unittest.TestCase):
             ok, msgs = verify_flutter_ui_ime_insets_safe(ui_dir)
             self.assertTrue(ok, msgs)
 
+            # Nested directory checks for modern viewPaddingOf + viewInsetsOf,
+            # multi-line legacy addition, and Scaffold + viewInsetsOf double-padding.
+            nested_dir = ui_dir / "nested"
+            nested_dir.mkdir(parents=True)
+            deep_view = nested_dir / "deep_view.dart"
+
+            bad_patterns = [
+                (
+                    "Scaffold explicit resizeToAvoidBottomInset: true + viewInsetsOf",
+                    """
+                    Widget build(BuildContext context) {
+                      return Scaffold(
+                        resizeToAvoidBottomInset: true,
+                        body: Padding(
+                          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+                          child: const SizedBox.shrink(),
+                        ),
+                      );
+                    }
+                    """,
+                ),
+                (
+                    "Default Scaffold + viewInsetsOf",
+                    """
+                    Widget build(BuildContext context) {
+                      return Scaffold(
+                        body: Padding(
+                          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+                          child: const SizedBox.shrink(),
+                        ),
+                      );
+                    }
+                    """,
+                ),
+                (
+                    "viewPaddingOf + viewInsetsOf",
+                    "final b = MediaQuery.viewPaddingOf(context).bottom + MediaQuery.viewInsetsOf(context).bottom;\n",
+                ),
+                (
+                    "viewInsetsOf + viewPaddingOf",
+                    "final b = MediaQuery.viewInsetsOf(context).bottom + MediaQuery.viewPaddingOf(context).bottom;\n",
+                ),
+                (
+                    "Multi-line viewPadding.bottom + viewInsets.bottom",
+                    """
+                    final b = MediaQuery.of(context).viewPadding.bottom +
+                        MediaQuery.of(context)
+                            .viewInsets
+                            .bottom;
+                    """,
+                ),
+            ]
+
+            for label, snippet in bad_patterns:
+                deep_view.write_text(snippet, encoding="utf-8")
+                ok_single, _ = verify_flutter_ime_insets_safe(deep_view)
+                self.assertFalse(ok_single, f"verify_flutter_ime_insets_safe missed: {label}")
+                ok_dir, violations = verify_flutter_ui_ime_insets_safe(ui_dir)
+                self.assertFalse(ok_dir, f"verify_flutter_ui_ime_insets_safe missed: {label}")
+                self.assertTrue(
+                    any("deep_view.dart" in v for v in violations),
+                    f"Expected deep_view.dart in violations for {label}, got {violations}",
+                )
+
+            # Safe pattern: Scaffold with resizeToAvoidBottomInset: false + manual viewInsetsOf
+            deep_view.write_text(
+                """
+                Widget build(BuildContext context) {
+                  return Scaffold(
+                    resizeToAvoidBottomInset: false,
+                    body: Padding(
+                      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+                      child: const SizedBox.shrink(),
+                    ),
+                  );
+                }
+                """,
+                encoding="utf-8",
+            )
+            ok, msgs = verify_flutter_ui_ime_insets_safe(ui_dir)
+            self.assertTrue(ok, f"Safe resizeToAvoidBottomInset: false pattern should pass, got: {msgs}")
+
     def test_live_flutter_ime_insets(self) -> None:
         m3_ui_dir = REPO_ROOT / "ui-m3-expressive/lib/ui"
         ok, msgs = verify_flutter_ui_ime_insets_safe(m3_ui_dir)
@@ -325,6 +438,9 @@ class TestLifecycleAndPredictiveBackBoundary(unittest.TestCase):
         class MainActivity : FlutterActivity() {
             override fun onDestroy() {
                 if (!isFinishing) {
+                    if (debug) {
+                        println("preserving active transfer")
+                    }
                     super.onDestroy()
                     return
                 }
@@ -337,6 +453,90 @@ class TestLifecycleAndPredictiveBackBoundary(unittest.TestCase):
         """
         ok, msg = verify_lifecycle_teardown_guard(early_return_activity)
         self.assertTrue(ok, msg)
+
+        inline_nested_early_return = """
+        class MainActivity : FlutterActivity() {
+            override fun onDestroy() {
+                if (!isFinishing) { if (debug) { log("keep") }; return }
+                TransferJob.end(this)
+                copier.clearAll()
+                super.onDestroy()
+            }
+        }
+        """
+        ok, msg = verify_lifecycle_teardown_guard(inline_nested_early_return)
+        self.assertTrue(ok, msg)
+
+    def test_lifecycle_teardown_rejects_conditional_return_in_early_guard(self) -> None:
+        conditional_inline = """
+        class MainActivity : FlutterActivity() {
+            override fun onDestroy() {
+                if (!isFinishing) {
+                    if (false) return
+                }
+                TransferJob.end(this)
+                copier.clearAll()
+                super.onDestroy()
+            }
+        }
+        """
+        ok, _ = verify_lifecycle_teardown_guard(conditional_inline)
+        self.assertFalse(ok, "Conditional `if (false) return` inside `if (!isFinishing)` must be rejected")
+
+        conditional_multiline = """
+        class MainActivity : FlutterActivity() {
+            override fun onDestroy() {
+                if (!isFinishing) {
+                    if (false)
+                        return
+                }
+                TransferJob.end(this)
+                copier.clearAll()
+                super.onDestroy()
+            }
+        }
+        """
+        ok, _ = verify_lifecycle_teardown_guard(conditional_multiline)
+        self.assertFalse(ok, "Multi-line conditional return inside `if (!isFinishing)` must be rejected")
+
+        conditional_braced = """
+        class MainActivity : FlutterActivity() {
+            override fun onDestroy() {
+                if (!isFinishing) {
+                    if (false) {
+                        return
+                    }
+                }
+                TransferJob.end(this)
+                copier.clearAll()
+                super.onDestroy()
+            }
+        }
+        """
+        ok, _ = verify_lifecycle_teardown_guard(conditional_braced)
+        self.assertFalse(ok, "Nested braced conditional return inside `if (!isFinishing)` must be rejected")
+
+    def test_lifecycle_teardown_handles_triple_quoted_kotlin_strings(self) -> None:
+        sample = 'val a = { val msg = """hello " } world"""; ok }'
+        block = _extract_braced_block(sample, sample.index("{"))
+        self.assertIsNotNone(block)
+        assert block is not None
+        self.assertIn("ok", block[0])
+
+        triple_quoted_activity = '''
+        class MainActivity : FlutterActivity() {
+            override fun onDestroy() {
+                val msg = """hello " } world"""
+                if (isFinishing) {
+                    TransferJob.end(this)
+                    copier.clearAll()
+                }
+                super.onDestroy()
+            }
+        }
+        '''
+        ok, msg = verify_lifecycle_teardown_guard(triple_quoted_activity)
+        self.assertTrue(ok, f"Triple-quoted string inside onDestroy() should parse cleanly: {msg}")
 
     def test_lifecycle_teardown_rejects_unguarded_destruction(self) -> None:
         unguarded_activity = """
@@ -370,8 +570,22 @@ class TestLifecycleAndPredictiveBackBoundary(unittest.TestCase):
         self.assertFalse(ok, "Commented-out isFinishing guard must be rejected")
         self.assertIn("isFinishing", msg)
 
+        nested_comment_guard_activity = """
+        class MainActivity : FlutterActivity() {
+            override fun onDestroy() {
+                /* outer /* inner */ if (isFinishing) { */
+                TransferJob.end(this)
+                copier.clearAll()
+                /* } */
+            }
+        }
+        """
+        ok, msg = verify_lifecycle_teardown_guard(nested_comment_guard_activity)
+        self.assertFalse(ok, "Nested-commented isFinishing guard must be rejected")
+        self.assertIn("isFinishing", msg)
+
     def test_lifecycle_teardown_rejects_unguarded_cleanup_flutter_engine(self) -> None:
-        bypassed_activity = """
+        bypassed_transfer_end = """
         class MainActivity : FlutterActivity() {
             override fun onDestroy() {
                 if (isFinishing) {
@@ -390,9 +604,54 @@ class TestLifecycleAndPredictiveBackBoundary(unittest.TestCase):
             }
         }
         """
-        ok, msg = verify_lifecycle_teardown_guard(bypassed_activity)
-        self.assertFalse(ok, "Unconditional TransferJob teardown in cleanUpFlutterEngine must be rejected")
+        ok, msg = verify_lifecycle_teardown_guard(bypassed_transfer_end)
+        self.assertFalse(ok, "Unconditional TransferJob.end in cleanUpFlutterEngine must be rejected")
         self.assertIn("cleanUpFlutterEngine", msg)
+
+        bypassed_copier_clear = """
+        class MainActivity : FlutterActivity() {
+            override fun onDestroy() {
+                if (isFinishing) {
+                    TransferJob.onStop = null
+                    TransferJob.end(this)
+                    copier.clearAll()
+                }
+                super.onDestroy()
+            }
+
+            override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+                launches.detach()
+                copier.clearAll()
+                super.cleanUpFlutterEngine(flutterEngine)
+            }
+        }
+        """
+        ok, msg = verify_lifecycle_teardown_guard(bypassed_copier_clear)
+        self.assertFalse(ok, "Unconditional copier.clearAll in cleanUpFlutterEngine must be rejected")
+        self.assertIn("cleanUpFlutterEngine", msg)
+
+        valid_onstop_detach = """
+        class MainActivity : FlutterActivity() {
+            override fun onDestroy() {
+                if (isFinishing) {
+                    if (TransferJob.onStop === transferStop) TransferJob.onStop = null
+                    transferStop = null
+                    TransferJob.end(this)
+                    copier.clearAll()
+                }
+                super.onDestroy()
+            }
+
+            override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+                launches.detach()
+                if (TransferJob.onStop === transferStop) TransferJob.onStop = null
+                transferStop = null
+                super.cleanUpFlutterEngine(flutterEngine)
+            }
+        }
+        """
+        ok, msg = verify_lifecycle_teardown_guard(valid_onstop_detach)
+        self.assertTrue(ok, f"Detaching TransferJob.onStop in cleanUpFlutterEngine must be allowed: {msg}")
 
     def test_lifecycle_teardown_rejects_missing_cleanups(self) -> None:
         partial_activity = """
@@ -418,6 +677,24 @@ class TestLifecycleAndPredictiveBackBoundary(unittest.TestCase):
 
 class Test16KbAlignmentBoundary(unittest.TestCase):
     """Probes 16 KB ELF segment alignment across standalone cargo targets and scripts."""
+
+    def test_cargo_config_rejects_toml_comment_spoofing(self) -> None:
+        commented_toml = """
+        [target.aarch64-linux-android]
+        # rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384", "-C", "link-arg=-Wl,-z,common-page-size=16384"]
+        """
+        ok, _ = verify_standalone_cargo_16kb_page_size(commented_toml)
+        self.assertFalse(ok, "TOML # comment must not satisfy 16 KB ELF alignment check")
+
+        active_with_inline_comment = """
+        [target.aarch64-linux-android]
+        rustflags = [
+            "-C", "link-arg=-Wl,-z,max-page-size=16384", # 16 KB max page size
+            "-C", "link-arg=-Wl,-z,common-page-size=16384", # 16 KB common page size
+        ]
+        """
+        ok, msg = verify_standalone_cargo_16kb_page_size(active_with_inline_comment)
+        self.assertTrue(ok, msg)
 
     def test_standalone_arm64_cargo_config_16kb(self) -> None:
         cargo_cfg = REPO_ROOT / "target-arm64-v8a/cargo-config.toml"

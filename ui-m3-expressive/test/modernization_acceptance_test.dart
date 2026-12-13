@@ -6,9 +6,58 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:totaldrop/data/settings_repository.dart';
+import 'package:totaldrop/l10n/app_localizations.dart';
+import 'package:totaldrop/src/rust/frb_generated.dart';
 import 'package:totaldrop/ui/core/theme.dart';
+import 'package:totaldrop/ui/settings/settings_view.dart';
+
+File _resolveModuleFile(String relativePath) {
+  final direct = File(relativePath);
+  if (direct.existsSync()) return direct;
+  final fromRepoRoot = File('ui-m3-expressive/$relativePath');
+  if (fromRepoRoot.existsSync()) return fromRepoRoot;
+  return direct;
+}
+
+class _FakeRustApi implements RustLibApi {
+  @override
+  bool crateApiL10NHasDraftTranslation({required String tag}) => false;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeSettings extends ChangeNotifier implements SettingsRepository {
+  @override
+  String get defaultServer => 'wss://rendezvous.totaldrop.app';
+  @override
+  String get server => defaultServer;
+  @override
+  bool get usesDefaultServer => true;
+  @override
+  bool get privacyMode => false;
+  @override
+  Future<void> setServer(String url) async {}
+  @override
+  Future<void> setPrivacyMode(bool on) async {}
+  @override
+  Future<void> resetServer() async {}
+  @override
+  bool get backgroundSetupSeen => true;
+  @override
+  bool get backgroundSkipped => false;
+  @override
+  bool get backgroundReminded => false;
+  @override
+  Future<void> setBackgroundSetupSeen({required bool skipped}) async {}
+  @override
+  Future<void> setBackgroundReminded() async {}
+}
 
 void main() {
+  setUpAll(() => RustLib.initMock(api: _FakeRustApi()));
+
   group('Material 3 Expressive & Aurora Palette Integrity', () {
     test('Brand Aurora tokens match design specification exactly', () {
       expect(Brand.paper, const Color(0xFFF4F2FB));
@@ -120,13 +169,99 @@ void main() {
         }
       },
     );
+
+    testWidgets(
+      'SystemMotion keeps AnnotatedRegion and zeroes icon animations when disableAnimations is true',
+      (tester) async {
+        for (final brightness in Brightness.values) {
+          Duration? capturedDuration;
+          await tester.pumpWidget(
+            MaterialApp(
+              key: ValueKey('reduced-$brightness'),
+              theme: buildTheme(fallbackScheme(brightness)),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(disableAnimations: true),
+                child: SystemMotion(child: child!),
+              ),
+              home: Builder(
+                builder: (context) {
+                  capturedDuration = IconButtonTheme.of(
+                    context,
+                  ).style?.animationDuration;
+                  return const SizedBox.shrink();
+                },
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final regionFinder = find.descendant(
+            of: find.byType(SystemMotion),
+            matching: find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+          );
+          expect(regionFinder, findsOneWidget);
+          final region = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+            regionFinder,
+          );
+          expect(region.value, systemOverlayStyleFor(brightness));
+          expect(capturedDuration, Duration.zero);
+        }
+      },
+    );
+
+    testWidgets(
+      'SettingsView wraps its ListView in SafeArea(top: false, bottom: true) for bottom insets',
+      (tester) async {
+        final settings = _FakeSettings();
+        addTearDown(settings.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: const Locale('en'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            theme: buildTheme(fallbackScheme(Brightness.light)),
+            home: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(400, 800),
+                padding: EdgeInsets.only(bottom: 48),
+              ),
+              child: SettingsView(settings: settings, version: '0.2.0'),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final listFinder = find.descendant(
+          of: find.byType(SettingsView),
+          matching: find.byType(ListView),
+        );
+        expect(listFinder, findsOneWidget);
+
+        final safeAreaFinder = find.ancestor(
+          of: listFinder,
+          matching: find.byType(SafeArea),
+        );
+        expect(safeAreaFinder, findsOneWidget);
+        final safeArea = tester.widget<SafeArea>(safeAreaFinder);
+        expect(safeArea.top, isFalse);
+        expect(safeArea.bottom, isTrue);
+
+        expect(
+          tester.getBottomLeft(listFinder).dy,
+          lessThanOrEqualTo(800 - 48),
+        );
+      },
+    );
   });
 
   group('Manifest and Gradle Modernization Declarations', () {
     test(
       'AndroidManifest specifies predictive back, RTL and verified App Links',
       () {
-        final manifestFile = File('android/app/src/main/AndroidManifest.xml');
+        final manifestFile = _resolveModuleFile(
+          'android/app/src/main/AndroidManifest.xml',
+        );
         expect(manifestFile.existsSync(), isTrue);
         final text = manifestFile.readAsStringSync();
 
@@ -167,7 +302,7 @@ void main() {
     test(
       'build.gradle.kts pins targetSdk 37 and 16 KB uncompressed packaging',
       () {
-        final gradleFile = File('android/app/build.gradle.kts');
+        final gradleFile = _resolveModuleFile('android/app/build.gradle.kts');
         expect(gradleFile.existsSync(), isTrue);
         final text = gradleFile.readAsStringSync();
 

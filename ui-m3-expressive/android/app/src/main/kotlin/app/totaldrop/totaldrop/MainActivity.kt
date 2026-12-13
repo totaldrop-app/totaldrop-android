@@ -44,7 +44,9 @@ class MainActivity : FlutterActivity() {
                 }
             }
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
-        TransferJob.onStop = { channel.invokeMethod("stop", null) }
+        val stop: () -> Unit = { channel.invokeMethod("stop", null) }
+        transferStop = stop
+        TransferJob.onStop = stop
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "begin" -> {
@@ -153,11 +155,14 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
-        // Tear down active transfers and staged copies only on a real exit;
-        // non-finishing destruction (e.g. an unhandled configuration change)
-        // preserves both.
+        // MainActivity uses an activity-scoped FlutterEngine and handles standard
+        // configuration changes via android:configChanges. Tear down active
+        // transfers and staged copies only on a real exit (isFinishing);
+        // non-finishing destruction preserves both while cleanUpFlutterEngine()
+        // detaches this engine's TransferJob.onStop callback.
         if (isFinishing) {
-            TransferJob.onStop = null
+            if (TransferJob.onStop === transferStop) TransferJob.onStop = null
+            transferStop = null
             TransferJob.end(this)
             copier.clearAll()
         }
@@ -166,9 +171,13 @@ class MainActivity : FlutterActivity() {
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         launches.detach()
-        // TransferJob teardown runs once in onDestroy() when isFinishing is
-        // true, so detaching during a non-finishing destruction does not kill
-        // an active transfer.
+        if (TransferJob.onStop === transferStop) TransferJob.onStop = null
+        transferStop = null
+        // Detach only this dying engine's stop callback so a destroyed
+        // FlutterEngine is not leaked and TransferJob.stoppedByPerson() falls
+        // back to TransferJob.end() if Stop is tapped while detached.
+        // TransferJob.end(this) and copier.clearAll() run strictly in onDestroy()
+        // when isFinishing is true.
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
@@ -185,6 +194,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private var askedForNotifications = false
+    private var transferStop: (() -> Unit)? = null
     private val launches = Launches()
     private val main = Handler(Looper.getMainLooper())
     private val copier by lazy { copierFor(this) }
