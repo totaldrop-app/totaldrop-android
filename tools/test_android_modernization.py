@@ -408,6 +408,66 @@ class TestMaterial3AndInsetsInvariants(unittest.TestCase):
         ok, msg = verify_flutter_ime_insets_safe(m3_theme)
         self.assertTrue(ok, msg)
 
+    def test_flutter_ime_insets_detects_maybe_view_insets_of_with_scaffold(self) -> None:
+        unguarded = """
+        Widget build(BuildContext context) {
+          final kb = MediaQuery.maybeViewInsetsOf(context)?.bottom ?? 0.0;
+          return Scaffold(
+            body: Padding(
+              padding: EdgeInsets.only(bottom: kb),
+              child: const Text('input'),
+            ),
+          );
+        }
+        """
+        ok, msg = verify_flutter_ime_insets_safe(unguarded)
+        self.assertFalse(ok, f"Expected failure for unguarded Scaffold + maybeViewInsetsOf, got: {msg}")
+
+        guarded = """
+        Widget build(BuildContext context) {
+          final kb = MediaQuery.maybeViewInsetsOf(context)?.bottom ?? 0.0;
+          return Scaffold(
+            resizeToAvoidBottomInset: false,
+            body: Padding(
+              padding: EdgeInsets.only(bottom: kb),
+              child: const Text('input'),
+            ),
+          );
+        }
+        """
+        ok, msg = verify_flutter_ime_insets_safe(guarded)
+        self.assertTrue(ok, f"Expected pass for guarded Scaffold + maybeViewInsetsOf, got: {msg}")
+
+    def test_flutter_ime_insets_detects_maybe_of_view_insets_with_scaffold(self) -> None:
+        unguarded = """
+        Widget build(BuildContext context) {
+          final insets = MediaQuery.maybeOf(context)?.viewInsets ?? EdgeInsets.zero;
+          return Scaffold(
+            body: Padding(
+              padding: EdgeInsets.only(bottom: insets.bottom),
+              child: const Text('input'),
+            ),
+          );
+        }
+        """
+        ok, msg = verify_flutter_ime_insets_safe(unguarded)
+        self.assertFalse(ok, f"Expected failure for unguarded Scaffold + maybeOf(context)?.viewInsets, got: {msg}")
+
+        guarded = """
+        Widget build(BuildContext context) {
+          final insets = MediaQuery.maybeOf(context)?.viewInsets ?? EdgeInsets.zero;
+          return Scaffold(
+            resizeToAvoidBottomInset: false,
+            body: Padding(
+              padding: EdgeInsets.only(bottom: insets.bottom),
+              child: const Text('input'),
+            ),
+          );
+        }
+        """
+        ok, msg = verify_flutter_ime_insets_safe(guarded)
+        self.assertTrue(ok, f"Expected pass for guarded Scaffold + maybeOf(context)?.viewInsets, got: {msg}")
+
 
 class TestLifecycleAndPredictiveBackBoundary(unittest.TestCase):
     """Probes edge cases for predictive back cancellation and onDestroy teardown."""

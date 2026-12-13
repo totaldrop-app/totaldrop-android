@@ -743,9 +743,9 @@ def verify_flutter_ime_insets_safe(content_or_path: str | Path) -> Tuple[bool, s
 
     reads_view_insets = bool(
         re.search(
-            r"\b(?:MediaQuery\s*\.\s*(?:maybe)?viewInsetsOf\s*\("
+            r"\b(?:MediaQuery\s*\.\s*(?:maybe)?[Vv]iewInsetsOf\s*\("
             r"|viewInsets\s*\.\s*bottom\b"
-            r"|MediaQuery\s*\.\s*(?:maybe)?of\s*\([^)]*\)\s*\??\.\s*viewInsets\b)",
+            r"|MediaQuery\s*\.\s*(?:maybe)?[Oo]f\s*\([^)]*\)\s*\??\.\s*viewInsets\b)",
             code,
             re.DOTALL,
         )
