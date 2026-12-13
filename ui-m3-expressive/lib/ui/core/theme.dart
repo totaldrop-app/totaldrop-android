@@ -4,16 +4,11 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// TotalDrop's brand colours. The app follows the system's colours when the
-/// system offers them (Material You on Android 12+); the Aurora palette below
-/// is the fallback UI scheme, while the Beam Drop mark keeps its Monochrome
-/// Ink colours in every theme (ADR 0030).
+/// TotalDrop's brand colours (the Aurora palette). The app follows the
+/// system's colours when the system offers them (Material You on Android
+/// 12+); these are the fallback and the colours of the logo itself, which
+/// never changes.
 abstract final class Brand {
-  static const markLight = Color(0xFF14161D);
-  static const markDark = Color(0xFFF2F4F8);
-  static const markOnLight = Color(0xFFFFFFFF);
-  static const markOnDark = Color(0xFF14161D);
-
   static const paper = Color(0xFFF4F2FB);
   static const ink = Color(0xFF22184F);
   static const accent = Color(0xFF6D4AE0);
@@ -43,6 +38,7 @@ SystemUiOverlayStyle systemOverlayStyleFor(Brightness brightness) {
     systemNavigationBarColor: Colors.transparent,
     systemNavigationBarDividerColor: Colors.transparent,
     systemNavigationBarIconBrightness: iconBrightness,
+    systemNavigationBarContrastEnforced: false,
   );
 }
 

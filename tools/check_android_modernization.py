@@ -6,7 +6,7 @@
 
 Verifies:
 1. Manifest configurations:
-   - Predictive back (`enableOnBackInvokedCallback="true"`)
+   - Predictive back (`enableOnBackInvokedCallback="true"`) on mobile and TV
    - RTL layout support (`supportsRtl="true"`)
    - Verified App Links (`autoVerify="true"` for https://totaldrop.app/r)
    - Zero ambient permissions (no camera/audio/ad IDs in totaldrop-android)
@@ -15,12 +15,13 @@ Verifies:
    - minSdk preservation (31 for TV, 35 for mobile)
    - 16 KB page-aligned uncompressed jniLibs (`useLegacyPackaging = false`)
    - Cargokit compileSdkVersion 36, minSdkVersion 19
-3. Material 3 and Insets handling:
+3. Material 3, Lifecycle, and Insets handling:
    - TV Aurora dark palette tokens (Night #140E33, Night-2 #1E1648, Glow #A68BFF, Paper #F4F2FB)
    - Rejection of dynamic wallpaper extraction (dynamicDarkColorScheme) on Android TV
-   - Flutter M3 Expressive theme tokens and useMaterial3 flag
+   - Flutter M3 Expressive theme tokens, useMaterial3 flag, and edge-to-edge bar contrast flags
    - TV 5% overscan padding (24-48dp)
-   - Flutter IME inset handling avoiding double-padding
+   - Flutter IME inset handling avoiding double-padding across all `lib/ui/**/*.dart` files
+   - Mobile MainActivity lifecycle teardown guarded by `isFinishing`
 """
 
 from __future__ import annotations
@@ -34,11 +35,9 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-WORKSPACE_ROOT = REPO_ROOT.parent
 
 ANDROID_NS = "http://schemas.android.com/apk/res/android"
 TOOLS_NS = "http://schemas.android.com/tools"
-NAMESPACES = {"android": ANDROID_NS, "tools": TOOLS_NS}
 
 
 def parse_xml_file_or_string(content_or_path: str | Path) -> ET.Element:
@@ -58,6 +57,140 @@ def read_file_or_string(content_or_path: str | Path) -> str:
     ):
         return Path(content_or_path).read_text(encoding="utf-8")
     return str(content_or_path)
+
+
+def strip_c_style_comments(text: str) -> str:
+    """Strips `//` line comments and `/* ... */` block comments while preserving string literals."""
+    out: List[str] = []
+    i = 0
+    n = len(text)
+    in_single = False
+    in_double = False
+    in_triple_double = False
+
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+
+        if in_triple_double:
+            if text[i : i + 3] == '"""':
+                out.append('"""')
+                i += 3
+                in_triple_double = False
+            else:
+                out.append(ch)
+                i += 1
+            continue
+
+        if in_double:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(nxt)
+                i += 2
+                continue
+            if ch == '"':
+                in_double = False
+            i += 1
+            continue
+
+        if in_single:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(nxt)
+                i += 2
+                continue
+            if ch == "'":
+                in_single = False
+            i += 1
+            continue
+
+        # Not inside a string literal
+        if text[i : i + 3] == '"""':
+            out.append('"""')
+            i += 3
+            in_triple_double = True
+        elif ch == '"':
+            out.append(ch)
+            i += 1
+            in_double = True
+        elif ch == "'":
+            out.append(ch)
+            i += 1
+            in_single = True
+        elif ch == "/" and nxt == "/":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+        elif ch == "/" and nxt == "*":
+            i += 2
+            while i < n - 1 and not (text[i] == "*" and text[i + 1] == "/"):
+                if text[i] == "\n":
+                    out.append("\n")
+                i += 1
+            i = min(n, i + 2)
+            out.append(" ")
+        else:
+            out.append(ch)
+            i += 1
+
+    return "".join(out)
+
+
+def _extract_braced_block(code: str, open_brace_index: int) -> Optional[Tuple[str, int]]:
+    """Extracts the substring inside a brace-balanced `{ ... }` block starting at `open_brace_index`.
+
+    Returns `(inner_text, close_brace_index)` or `None` if unbalanced.
+    """
+    if open_brace_index < 0 or open_brace_index >= len(code) or code[open_brace_index] != "{":
+        return None
+    depth = 0
+    i = open_brace_index
+    n = len(code)
+    in_single = False
+    in_double = False
+
+    while i < n:
+        ch = code[i]
+        if in_double:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                in_double = False
+            i += 1
+            continue
+        if in_single:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == "'":
+                in_single = False
+            i += 1
+            continue
+
+        if ch == '"':
+            in_double = True
+        elif ch == "'":
+            in_single = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return code[open_brace_index + 1 : i], i
+        i += 1
+
+    return None
+
+
+def _extract_kotlin_method_body(code: str, method_name: str) -> Optional[str]:
+    """Extracts the brace-balanced body of an overridden Kotlin method."""
+    pattern = rf"\boverride\s+fun\s+{re.escape(method_name)}\s*\([^)]*\)\s*(?::\s*[^\s{{]+)?\s*\{{"
+    match = re.search(pattern, code, re.DOTALL)
+    if not match:
+        return None
+    block = _extract_braced_block(code, match.end() - 1)
+    return block[0] if block is not None else None
 
 
 # ---------------------------------------------------------------------------
@@ -194,13 +327,13 @@ def verify_gradle_sdk_versions(
     expected_min: int,
 ) -> Tuple[bool, Dict[str, Optional[int]]]:
     """Verifies targetSdk, compileSdk, and minSdk versions in a Gradle script."""
-    text = read_file_or_string(content_or_path)
+    text = strip_c_style_comments(read_file_or_string(content_or_path))
 
-    # Patterns for Groovy & Kotlin DSL
+    # Patterns for Groovy & Kotlin DSL:
     # compileSdk = 36 or compileSdkVersion 36 or compileSdkVersion = 36
-    compile_match = re.search(r"compileSdk(?:Version)?\s*=?\s*(\d+)", text)
-    target_match = re.search(r"targetSdk(?:Version)?\s*=?\s*(\d+)", text)
-    min_match = re.search(r"minSdk(?:Version)?\s*=?\s*(\d+)", text)
+    compile_match = re.search(r"\bcompileSdk(?:Version)?\s*=?\s*(\d+)\b", text)
+    target_match = re.search(r"\btargetSdk(?:Version)?\s*=?\s*(\d+)\b", text)
+    min_match = re.search(r"\bminSdk(?:Version)?\s*=?\s*(\d+)\b", text)
 
     found_compile = int(compile_match.group(1)) if compile_match else None
     found_target = int(target_match.group(1)) if target_match else None
@@ -221,22 +354,25 @@ def verify_gradle_sdk_versions(
 
 
 def verify_gradle_use_legacy_packaging_false(content_or_path: str | Path) -> Tuple[bool, str]:
-    """Verifies packaging.jniLibs.useLegacyPackaging = false is set in Gradle script."""
-    text = read_file_or_string(content_or_path)
-    # Search for useLegacyPackaging = false
-    pattern = r"jniLibs\s*\{[^}]*useLegacyPackaging\s*=\s*false[^}]*\}"
-    if re.search(pattern, text, re.DOTALL):
-        return True, "packaging.jniLibs.useLegacyPackaging = false verified"
-    if "useLegacyPackaging = false" in text:
-        return True, "useLegacyPackaging = false found"
+    """Verifies packaging.jniLibs.useLegacyPackaging = false is set in active (uncommented) Gradle code."""
+    code = strip_c_style_comments(read_file_or_string(content_or_path))
+
+    for match in re.finditer(r"\bjniLibs\s*\{", code):
+        block = _extract_braced_block(code, match.end() - 1)
+        if block is not None and re.search(r"\buseLegacyPackaging\s*=\s*false\b", block[0]):
+            return True, "packaging.jniLibs.useLegacyPackaging = false verified"
+
+    if re.search(r"\bjniLibs\.useLegacyPackaging\s*=\s*false\b", code):
+        return True, "jniLibs.useLegacyPackaging = false verified"
+
     return False, "packaging.jniLibs.useLegacyPackaging = false is missing"
 
 
 def verify_cargokit_gradle(content_or_path: str | Path) -> Tuple[bool, str]:
     """Verifies Cargokit plugin build.gradle compileSdkVersion 36 and minSdkVersion 19."""
-    text = read_file_or_string(content_or_path)
-    compile_match = re.search(r"compileSdkVersion\s+(\d+)", text)
-    min_match = re.search(r"minSdkVersion\s+(\d+)", text)
+    text = strip_c_style_comments(read_file_or_string(content_or_path))
+    compile_match = re.search(r"\bcompileSdkVersion\s+(\d+)\b", text)
+    min_match = re.search(r"\bminSdkVersion\s+(\d+)\b", text)
 
     compile_val = int(compile_match.group(1)) if compile_match else None
     min_val = int(min_match.group(1)) if min_match else None
@@ -272,19 +408,22 @@ AURORA_BRAND_TOKENS = {
 
 def verify_tv_aurora_theme_integrity(content_or_path: str | Path) -> Tuple[bool, List[str]]:
     """Verifies TV enforces the high-contrast Aurora TV Dark palette without dynamic wallpaper extraction."""
-    text = read_file_or_string(content_or_path)
+    code = strip_c_style_comments(read_file_or_string(content_or_path))
     errors = []
 
     # Check that dynamicDarkColorScheme is NOT used for TV theme
-    if "dynamicDarkColorScheme" in text or "dynamicLightColorScheme" in text:
-        errors.append("Android TV uses dynamic wallpaper extraction (dynamicDarkColorScheme/dynamicLightColorScheme); TV OS lacks Monet palette extraction")
+    if "dynamicDarkColorScheme" in code or "dynamicLightColorScheme" in code:
+        errors.append(
+            "Android TV uses dynamic wallpaper extraction (dynamicDarkColorScheme/dynamicLightColorScheme); "
+            "TV OS lacks Monet palette extraction"
+        )
 
     # Check for Aurora TV dark palette color values (case insensitive)
-    text_upper = text.upper()
+    code_upper = code.upper()
     for token, hex_val in AURORA_TV_TOKENS.items():
         clean_hex = hex_val.replace("0XFF", "#").upper()
         raw_hex = hex_val.upper()
-        if clean_hex not in text_upper and raw_hex not in text_upper:
+        if clean_hex not in code_upper and raw_hex not in code_upper:
             errors.append(f"Missing Aurora TV color token '{token}' ({hex_val})")
 
     if errors:
@@ -294,9 +433,8 @@ def verify_tv_aurora_theme_integrity(content_or_path: str | Path) -> Tuple[bool,
 
 def verify_tv_overscan_padding(content_or_path: str | Path) -> Tuple[bool, str]:
     """Verifies Android TV root layout specifies mandatory 5% overscan margin (24-48dp padding)."""
-    text = read_file_or_string(content_or_path)
-    # Search for padding in range 24.dp - 48.dp
-    match = re.search(r"padding\([^)]*(?:48\.dp|32\.dp|24\.dp)[^)]*\)", text)
+    code = strip_c_style_comments(read_file_or_string(content_or_path))
+    match = re.search(r"padding\([^)]*(?:48\.dp|32\.dp|24\.dp)[^)]*\)", code)
     if match:
         return True, f"Found TV overscan safe padding: {match.group(0)}"
     return False, "Missing TV overscan safe padding (24-48dp)"
@@ -304,17 +442,17 @@ def verify_tv_overscan_padding(content_or_path: str | Path) -> Tuple[bool, str]:
 
 def verify_flutter_m3_theme_integrity(content_or_path: str | Path) -> Tuple[bool, List[str]]:
     """Verifies Flutter M3 Expressive theme tokens and settings."""
-    text = read_file_or_string(content_or_path)
+    code = strip_c_style_comments(read_file_or_string(content_or_path))
     errors = []
 
-    if "useMaterial3: true" not in text:
+    if "useMaterial3: true" not in code:
         errors.append("Theme does not declare 'useMaterial3: true'")
 
-    if "StyleVariant.material3Expressive" not in text:
+    if "StyleVariant.material3Expressive" not in code:
         errors.append("Theme does not declare 'StyleVariant.material3Expressive'")
 
     for token, hex_val in AURORA_BRAND_TOKENS.items():
-        if hex_val not in text:
+        if hex_val not in code:
             errors.append(f"Missing Brand token {token} ({hex_val})")
 
     if errors:
@@ -323,37 +461,114 @@ def verify_flutter_m3_theme_integrity(content_or_path: str | Path) -> Tuple[bool
 
 
 def verify_flutter_ime_insets_safe(content_or_path: str | Path) -> Tuple[bool, str]:
-    """Verifies Flutter layouts do not double-pad viewPadding.bottom and viewInsets.bottom."""
-    text = read_file_or_string(content_or_path)
-    # Anti-pattern: stacking viewPadding.bottom + viewInsets.bottom directly
-    if re.search(r"viewPadding\.bottom\s*\+\s*.*viewInsets\.bottom", text) or re.search(
-        r"viewInsets\.bottom\s*\+\s*.*viewPadding\.bottom", text
+    """Verifies a Flutter file does not double-pad viewPadding.bottom and viewInsets.bottom."""
+    code = strip_c_style_comments(read_file_or_string(content_or_path))
+    if re.search(r"viewPadding\.bottom\s*\+\s*[^\n;]*viewInsets\.bottom", code) or re.search(
+        r"viewInsets\.bottom\s*\+\s*[^\n;]*viewPadding\.bottom", code
     ):
         return False, "Found double-padding anti-pattern (viewPadding.bottom + viewInsets.bottom)"
     return True, "No double-padding of keyboard insets detected"
 
 
+def verify_flutter_ui_ime_insets_safe(ui_dir: Path) -> Tuple[bool, List[str]]:
+    """Scans all `lib/ui/**/*.dart` files for IME inset double-padding; fails if directory is missing or empty."""
+    if not ui_dir.is_dir():
+        return False, [f"Missing Flutter UI directory: {ui_dir}"]
+    dart_files = sorted(ui_dir.rglob("*.dart"))
+    if not dart_files:
+        return False, [f"No .dart files found under {ui_dir}"]
+
+    violations: List[str] = []
+    for dart_file in dart_files:
+        ok, msg = verify_flutter_ime_insets_safe(dart_file)
+        if not ok:
+            rel = dart_file.relative_to(ui_dir)
+            violations.append(f"{rel}: {msg}")
+
+    if violations:
+        return False, violations
+    return True, [f"Scanned {len(dart_files)} Flutter UI files; no IME double-padding detected"]
+
+
+def _statements_guarded_by_is_finishing(body: str, required_tokens: Tuple[str, ...]) -> bool:
+    """Returns True when every required token in `body` is guarded by `isFinishing`."""
+    # Pattern A: positive guard `if (isFinishing) { ... }` enclosing all required tokens,
+    # with none of those tokens occurring outside guarded blocks.
+    guarded_spans: List[Tuple[int, int]] = []
+    for match in re.finditer(r"\bif\s*\(\s*isFinishing\s*\)\s*\{", body):
+        block = _extract_braced_block(body, match.end() - 1)
+        if block is not None:
+            guarded_spans.append((match.start(), block[1] + 1))
+
+    if guarded_spans:
+        guarded_text = "\n".join(body[s:e] for s, e in guarded_spans)
+        unguarded_parts: List[str] = []
+        cursor = 0
+        for s, e in guarded_spans:
+            unguarded_parts.append(body[cursor:s])
+            cursor = e
+        unguarded_parts.append(body[cursor:])
+        unguarded_text = "\n".join(unguarded_parts)
+
+        if all(tok in guarded_text for tok in required_tokens) and all(
+            tok not in unguarded_text for tok in required_tokens
+        ):
+            return True
+
+    # Pattern B: early-return guard `if (!isFinishing) { ... return ... }` or `if (!isFinishing) return`
+    # appearing strictly before every required token.
+    early_match = re.search(r"\bif\s*\(\s*!\s*isFinishing\s*\)\s*(?:\{[^}]*\breturn\b[^}]*\}|\breturn\b)", body, re.DOTALL)
+    if early_match:
+        before = body[: early_match.start()]
+        after = body[early_match.end() :]
+        if all(tok not in before for tok in required_tokens) and all(
+            tok in after for tok in required_tokens
+        ):
+            return True
+
+    return False
+
+
 def verify_lifecycle_teardown_guard(content_or_path: str | Path) -> Tuple[bool, str]:
-    """Verifies onDestroy() guards teardown with if (isFinishing) to avoid killing jobs on rotation."""
-    text = read_file_or_string(content_or_path)
-    pattern = r"override\s+fun\s+onDestroy\(\)\s*\{([^}]*)\}"
-    match = re.search(pattern, text, re.DOTALL)
-    if not match:
+    """Verifies onDestroy() guards teardown with isFinishing and cleanUpFlutterEngine() does not bypass it."""
+    code = strip_c_style_comments(read_file_or_string(content_or_path))
+
+    on_destroy_body = _extract_kotlin_method_body(code, "onDestroy")
+    if on_destroy_body is None:
         return False, "Missing override fun onDestroy() in activity"
-    body = match.group(1)
-    if "isFinishing" not in body:
-        return False, "onDestroy() does not guard teardown with isFinishing (risks killing jobs on configuration changes)"
-    if "TransferJob.end" not in body or "copier.clearAll" not in body:
+
+    if "TransferJob.end" not in on_destroy_body or "copier.clearAll" not in on_destroy_body:
         return False, "onDestroy() missing TransferJob.end() or copier.clearAll() teardown"
+
+    if not _statements_guarded_by_is_finishing(on_destroy_body, ("TransferJob.end", "copier.clearAll")):
+        return (
+            False,
+            "onDestroy() does not guard TransferJob.end() and copier.clearAll() with isFinishing "
+            "(risks killing jobs on configuration changes)",
+        )
+
+    cleanup_body = _extract_kotlin_method_body(code, "cleanUpFlutterEngine")
+    if cleanup_body is not None:
+        touches_transfer = [
+            tok for tok in ("TransferJob.end", "TransferJob.onStop") if tok in cleanup_body
+        ]
+        if touches_transfer and not _statements_guarded_by_is_finishing(
+            cleanup_body, tuple(touches_transfer)
+        ):
+            return (
+                False,
+                "cleanUpFlutterEngine() unconditionally calls TransferJob teardown without isFinishing guard",
+            )
+
     return True, "onDestroy() properly guards TransferJob.end() and copier.clearAll() with isFinishing"
 
 
 def verify_system_bar_contrast_enforcement(content_or_path: str | Path) -> Dict[str, bool]:
     """Verifies presence of systemStatusBarContrastEnforced: false and systemNavigationBarContrastEnforced: false."""
-    text = read_file_or_string(content_or_path)
+    code = strip_c_style_comments(read_file_or_string(content_or_path))
     return {
-        "status_bar_contrast_disabled": bool(re.search(r"systemStatusBarContrastEnforced:\s*false", text)),
-        "nav_bar_contrast_disabled": bool(re.search(r"systemNavigationBarContrastEnforced:\s*false", text)),
+        "status_bar_contrast_disabled": bool(re.search(r"systemStatusBarContrastEnforced:\s*false", code)),
+        "nav_bar_contrast_disabled": bool(re.search(r"systemNavigationBarContrastEnforced:\s*false", code)),
     }
 
 
@@ -364,7 +579,7 @@ def verify_standalone_cargo_16kb_page_size(content_or_path: str | Path) -> Tuple
     has_common = "common-page-size=16384" in text
     if has_max and has_common:
         return True, "16 KB ELF alignment (max-page-size=16384 and common-page-size=16384) verified"
-    elif has_max:
+    if has_max:
         return True, "16 KB ELF alignment (max-page-size=16384) verified"
     return False, "Missing 16 KB ELF page alignment flags"
 
@@ -374,7 +589,10 @@ def verify_standalone_cargo_16kb_page_size(content_or_path: str | Path) -> Tuple
 # ---------------------------------------------------------------------------
 
 def run_workspace_audit(repo_root: Optional[Path] = None) -> Dict[str, Dict[str, bool]]:
-    """Runs a full audit of the project repository against all target modernization invariants."""
+    """Runs a full audit of the project repository against all target modernization invariants.
+
+    Missing files or directories are explicitly recorded as False (never silently skipped).
+    """
     if repo_root is None:
         repo_root = REPO_ROOT
 
@@ -386,6 +604,7 @@ def run_workspace_audit(repo_root: Optional[Path] = None) -> Dict[str, Dict[str,
     tv_main = repo_root / "ui-android-tv/src/main/kotlin/app/totaldrop/tv/MainActivity.kt"
     m3_main = repo_root / "ui-m3-expressive/android/app/src/main/kotlin/app/totaldrop/totaldrop/MainActivity.kt"
     m3_theme = repo_root / "ui-m3-expressive/lib/ui/core/theme.dart"
+    m3_ui_dir = repo_root / "ui-m3-expressive/lib/ui"
     arm64_cargo = repo_root / "target-arm64-v8a/cargo-config.toml"
     x86_64_cargo = repo_root / "target-x86_64/cargo-config.toml"
 
@@ -398,79 +617,112 @@ def run_workspace_audit(repo_root: Optional[Path] = None) -> Dict[str, Dict[str,
     }
 
     # Manifests
-    if m3_manifest.exists():
-        ok_back, _ = verify_manifest_predictive_back(m3_manifest)
-        ok_rtl, _ = verify_manifest_supports_rtl(m3_manifest)
-        ok_link, _ = verify_manifest_app_links(m3_manifest)
-        audit_results["manifests"]["m3_predictive_back"] = ok_back
-        audit_results["manifests"]["m3_supports_rtl"] = ok_rtl
-        audit_results["manifests"]["m3_auto_verify_app_links"] = ok_link
+    if m3_manifest.is_file():
+        audit_results["manifests"]["m3_predictive_back"] = verify_manifest_predictive_back(m3_manifest)[0]
+        audit_results["manifests"]["m3_supports_rtl"] = verify_manifest_supports_rtl(m3_manifest)[0]
+        audit_results["manifests"]["m3_auto_verify_app_links"] = verify_manifest_app_links(m3_manifest)[0]
+    else:
+        audit_results["manifests"]["m3_predictive_back"] = False
+        audit_results["manifests"]["m3_supports_rtl"] = False
+        audit_results["manifests"]["m3_auto_verify_app_links"] = False
 
-    if tv_manifest.exists():
-        ok_rtl, _ = verify_manifest_supports_rtl(tv_manifest)
-        ok_link, _ = verify_manifest_app_links(tv_manifest)
-        audit_results["manifests"]["tv_supports_rtl"] = ok_rtl
-        audit_results["manifests"]["tv_auto_verify_app_links"] = ok_link
+    if tv_manifest.is_file():
+        audit_results["manifests"]["tv_predictive_back"] = verify_manifest_predictive_back(tv_manifest)[0]
+        audit_results["manifests"]["tv_supports_rtl"] = verify_manifest_supports_rtl(tv_manifest)[0]
+        audit_results["manifests"]["tv_auto_verify_app_links"] = verify_manifest_app_links(tv_manifest)[0]
+    else:
+        audit_results["manifests"]["tv_predictive_back"] = False
+        audit_results["manifests"]["tv_supports_rtl"] = False
+        audit_results["manifests"]["tv_auto_verify_app_links"] = False
 
     # Permissions
-    if m3_manifest.exists():
-        ok_m3_zero_cam, _ = verify_manifest_prohibited_permissions(m3_manifest)
-        audit_results["permissions"]["m3_zero_prohibited_permissions"] = ok_m3_zero_cam
+    if m3_manifest.is_file():
+        audit_results["permissions"]["m3_zero_prohibited_permissions"] = (
+            verify_manifest_prohibited_permissions(m3_manifest)[0]
+        )
+    else:
+        audit_results["permissions"]["m3_zero_prohibited_permissions"] = False
 
-    if tv_manifest.exists():
-        ok_tv_zero_cam, _ = verify_manifest_prohibited_permissions(tv_manifest)
-        ok_tv_removals, _ = verify_manifest_explicit_permission_removals(tv_manifest)
-        audit_results["permissions"]["tv_zero_prohibited_granted"] = ok_tv_zero_cam
-        audit_results["permissions"]["tv_explicit_removals"] = ok_tv_removals
+    if tv_manifest.is_file():
+        audit_results["permissions"]["tv_zero_prohibited_granted"] = (
+            verify_manifest_prohibited_permissions(tv_manifest)[0]
+        )
+        audit_results["permissions"]["tv_explicit_removals"] = (
+            verify_manifest_explicit_permission_removals(tv_manifest)[0]
+        )
+    else:
+        audit_results["permissions"]["tv_zero_prohibited_granted"] = False
+        audit_results["permissions"]["tv_explicit_removals"] = False
 
-    # Gradle
-    if tv_gradle.exists():
-        ok_tv_sdk, _ = verify_gradle_sdk_versions(
+    # Gradle & Tooling
+    if tv_gradle.is_file():
+        audit_results["gradle_and_tooling"]["tv_sdk_versions_api36"] = verify_gradle_sdk_versions(
             tv_gradle, expected_target=36, expected_compile=36, expected_min=31
+        )[0]
+        audit_results["gradle_and_tooling"]["tv_uncompressed_jnilibs"] = (
+            verify_gradle_use_legacy_packaging_false(tv_gradle)[0]
         )
-        ok_tv_pack, _ = verify_gradle_use_legacy_packaging_false(tv_gradle)
-        audit_results["gradle_and_tooling"]["tv_sdk_versions_api36"] = ok_tv_sdk
-        audit_results["gradle_and_tooling"]["tv_uncompressed_jnilibs"] = ok_tv_pack
+    else:
+        audit_results["gradle_and_tooling"]["tv_sdk_versions_api36"] = False
+        audit_results["gradle_and_tooling"]["tv_uncompressed_jnilibs"] = False
 
-    if m3_gradle.exists():
-        ok_m3_sdk, _ = verify_gradle_sdk_versions(
+    if m3_gradle.is_file():
+        audit_results["gradle_and_tooling"]["m3_sdk_versions_api37"] = verify_gradle_sdk_versions(
             m3_gradle, expected_target=37, expected_compile=37, expected_min=35
+        )[0]
+        audit_results["gradle_and_tooling"]["m3_uncompressed_jnilibs"] = (
+            verify_gradle_use_legacy_packaging_false(m3_gradle)[0]
         )
-        ok_m3_pack, _ = verify_gradle_use_legacy_packaging_false(m3_gradle)
-        audit_results["gradle_and_tooling"]["m3_sdk_versions_api37"] = ok_m3_sdk
-        audit_results["gradle_and_tooling"]["m3_uncompressed_jnilibs"] = ok_m3_pack
+    else:
+        audit_results["gradle_and_tooling"]["m3_sdk_versions_api37"] = False
+        audit_results["gradle_and_tooling"]["m3_uncompressed_jnilibs"] = False
 
-    if cargokit_gradle.exists():
-        ok_cargo, _ = verify_cargokit_gradle(cargokit_gradle)
-        audit_results["gradle_and_tooling"]["cargokit_sdk36"] = ok_cargo
-
-    if arm64_cargo.exists():
-        ok_arm64, _ = verify_standalone_cargo_16kb_page_size(arm64_cargo)
-        audit_results["gradle_and_tooling"]["arm64_16kb_page_size"] = ok_arm64
-
-    if x86_64_cargo.exists():
-        ok_x86_64, _ = verify_standalone_cargo_16kb_page_size(x86_64_cargo)
-        audit_results["gradle_and_tooling"]["x86_64_16kb_page_size"] = ok_x86_64
+    audit_results["gradle_and_tooling"]["cargokit_sdk36"] = (
+        verify_cargokit_gradle(cargokit_gradle)[0] if cargokit_gradle.is_file() else False
+    )
+    audit_results["gradle_and_tooling"]["arm64_16kb_page_size"] = (
+        verify_standalone_cargo_16kb_page_size(arm64_cargo)[0] if arm64_cargo.is_file() else False
+    )
+    audit_results["gradle_and_tooling"]["x86_64_16kb_page_size"] = (
+        verify_standalone_cargo_16kb_page_size(x86_64_cargo)[0] if x86_64_cargo.is_file() else False
+    )
 
     # Lifecycle and Teardown
-    if m3_main.exists():
-        ok_lifecycle, _ = verify_lifecycle_teardown_guard(m3_main)
-        audit_results["lifecycle_and_teardown"]["m3_ondestroy_is_finishing_guard"] = ok_lifecycle
+    audit_results["lifecycle_and_teardown"]["m3_ondestroy_is_finishing_guard"] = (
+        verify_lifecycle_teardown_guard(m3_main)[0] if m3_main.is_file() else False
+    )
 
     # Material 3 & Insets
-    if tv_main.exists():
-        ok_tv_theme, _ = verify_tv_aurora_theme_integrity(tv_main)
-        ok_tv_overscan, _ = verify_tv_overscan_padding(tv_main)
-        audit_results["material3_and_insets"]["tv_aurora_dark_palette_no_monet"] = ok_tv_theme
-        audit_results["material3_and_insets"]["tv_overscan_padding"] = ok_tv_overscan
+    if tv_main.is_file():
+        audit_results["material3_and_insets"]["tv_aurora_dark_palette_no_monet"] = (
+            verify_tv_aurora_theme_integrity(tv_main)[0]
+        )
+        audit_results["material3_and_insets"]["tv_overscan_padding"] = (
+            verify_tv_overscan_padding(tv_main)[0]
+        )
+    else:
+        audit_results["material3_and_insets"]["tv_aurora_dark_palette_no_monet"] = False
+        audit_results["material3_and_insets"]["tv_overscan_padding"] = False
 
-    if m3_theme.exists():
-        ok_m3_theme, _ = verify_flutter_m3_theme_integrity(m3_theme)
-        ok_m3_insets, _ = verify_flutter_ime_insets_safe(m3_theme)
+    if m3_theme.is_file():
         contrast_info = verify_system_bar_contrast_enforcement(m3_theme)
-        audit_results["material3_and_insets"]["m3_expressive_theme_tokens"] = ok_m3_theme
-        audit_results["material3_and_insets"]["flutter_ime_insets_safe"] = ok_m3_insets
-        audit_results["material3_and_insets"]["status_bar_contrast_disabled"] = contrast_info["status_bar_contrast_disabled"]
+        audit_results["material3_and_insets"]["m3_expressive_theme_tokens"] = (
+            verify_flutter_m3_theme_integrity(m3_theme)[0]
+        )
+        audit_results["material3_and_insets"]["status_bar_contrast_disabled"] = contrast_info[
+            "status_bar_contrast_disabled"
+        ]
+        audit_results["material3_and_insets"]["nav_bar_contrast_disabled"] = contrast_info[
+            "nav_bar_contrast_disabled"
+        ]
+    else:
+        audit_results["material3_and_insets"]["m3_expressive_theme_tokens"] = False
+        audit_results["material3_and_insets"]["status_bar_contrast_disabled"] = False
+        audit_results["material3_and_insets"]["nav_bar_contrast_disabled"] = False
+
+    audit_results["material3_and_insets"]["flutter_ime_insets_safe"] = (
+        verify_flutter_ui_ime_insets_safe(m3_ui_dir)[0]
+    )
 
     return audit_results
 
@@ -491,7 +743,7 @@ def print_audit_report(results: Dict[str, Dict[str, bool]]) -> Tuple[int, int]:
                 passed += 1
                 status = "PASS"
             else:
-                status = "FAIL (Pending Modernization)"
+                status = "FAIL"
             print(f"  - {name.ljust(38)} : {status}")
 
     print("\n" + "-" * 70)
@@ -507,18 +759,12 @@ def main() -> int:
         action="store_true",
         help="Exit with non-zero code if any invariant fails",
     )
-    parser.add_argument(
-        "--report",
-        action="store_true",
-        default=True,
-        help="Print full audit report",
-    )
     args = parser.parse_args()
 
     results = run_workspace_audit()
     passed, total = print_audit_report(results)
 
-    if args.strict and passed < total:
+    if args.strict and (total == 0 or passed < total):
         print(f"error: strict check failed ({passed}/{total} passed)", file=sys.stderr)
         return 1
     return 0

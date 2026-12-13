@@ -34,7 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -142,18 +141,24 @@ enum class TvThemeMode(val label: String) {
 
 // Dedicated high-contrast Aurora TV living-room palette:
 // Android TV OS (API 31-36) does not implement wallpaper Monet palette extraction.
-// TV theming enforces the Aurora TV Dark Palette directly.
-private val AuroraNight = Color(0xFF140E33)
-private val AuroraNight2 = Color(0xFF1E1648)
-private val AuroraGlow = Color(0xFFA68BFF)
-private val AuroraPaper = Color(0xFFF4F2FB)
-private val AuroraMist = Color(0xFFE2DCF6)
-private val AuroraAccent = Color(0xFF6D4AE0)
-private val AuroraInk = Color(0xFF22184F)
-private val AuroraMuted = Color(0xFF463D72)
+// TV theming enforces the Aurora TV palette directly.
+internal val AuroraNight = Color(0xFF140E33)
+internal val AuroraNight2 = Color(0xFF1E1648)
+internal val AuroraNight3 = Color(0xFF2A215E)
+internal val AuroraGlow = Color(0xFFA68BFF)
+internal val AuroraPaper = Color(0xFFF4F2FB)
+internal val AuroraMist = Color(0xFFE2DCF6)
+internal val AuroraMist2 = Color(0xFFD4CBF0)
+internal val AuroraAccent = Color(0xFF6D4AE0)
+internal val AuroraInk = Color(0xFF22184F)
+internal val AuroraMuted = Color(0xFF463D72)
+internal val AuroraErrorDark = Color(0xFFFFB4AB)
+internal val AuroraOnErrorDark = Color(0xFF690005)
+internal val AuroraErrorLight = Color(0xFFBA1A1A)
+internal val AuroraOnErrorLight = Color(0xFFFFFFFF)
 
 @OptIn(ExperimentalTvMaterial3Api::class)
-private val AuroraTvDarkColorScheme = darkColorScheme(
+internal val AuroraTvDarkColorScheme = darkColorScheme(
     primary = AuroraGlow,
     onPrimary = AuroraNight,
     primaryContainer = AuroraAccent,
@@ -168,14 +173,14 @@ private val AuroraTvDarkColorScheme = darkColorScheme(
     onBackground = AuroraPaper,
     surface = AuroraNight2,
     onSurface = AuroraPaper,
-    surfaceVariant = AuroraNight2,
+    surfaceVariant = AuroraNight3,
     onSurfaceVariant = AuroraMist,
-    error = Color(0xFFFFB4AB),
-    onError = Color(0xFF690005),
+    error = AuroraErrorDark,
+    onError = AuroraOnErrorDark,
 )
 
 @OptIn(ExperimentalTvMaterial3Api::class)
-private val AuroraTvLightColorScheme = lightColorScheme(
+internal val AuroraTvLightColorScheme = lightColorScheme(
     primary = AuroraAccent,
     onPrimary = AuroraPaper,
     primaryContainer = AuroraMist,
@@ -190,6 +195,10 @@ private val AuroraTvLightColorScheme = lightColorScheme(
     onBackground = AuroraInk,
     surface = AuroraMist,
     onSurface = AuroraInk,
+    surfaceVariant = AuroraMist2,
+    onSurfaceVariant = AuroraMuted,
+    error = AuroraErrorLight,
+    onError = AuroraOnErrorLight,
 )
 
 /**
@@ -201,7 +210,6 @@ private val AuroraTvLightColorScheme = lightColorScheme(
 @Composable
 fun TotalDropTvTheme(
     darkTheme: Boolean = true,
-    dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val tvColors = if (darkTheme) AuroraTvDarkColorScheme else AuroraTvLightColorScheme

@@ -68,12 +68,13 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // A new activity has a new Flutter engine, which knows no copy from
-        // before: they all go, before any new one is written.
-        copier.clearAll()
-        // A share or a shortcut that started the app. Not when the activity
-        // comes back after the system ended it: that intent was handled.
-        if (savedInstanceState == null) take(intent)
+        // Clear stale staged copies and handle the launch intent only on a
+        // fresh launch; activity recreation after a non-finishing destruction
+        // preserves staged shared copies and avoids re-handling the intent.
+        if (savedInstanceState == null) {
+            copier.clearAll()
+            take(intent)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -152,6 +153,9 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        // Tear down active transfers and staged copies only on a real exit;
+        // non-finishing destruction (e.g. an unhandled configuration change)
+        // preserves both.
         if (isFinishing) {
             TransferJob.onStop = null
             TransferJob.end(this)
@@ -162,10 +166,9 @@ class MainActivity : FlutterActivity() {
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         launches.detach()
-        // Nothing would be left to end the job: end it, and its
-        // notification, with the engine.
-        TransferJob.onStop = null
-        TransferJob.end(this)
+        // TransferJob teardown runs once in onDestroy() when isFinishing is
+        // true, so detaching during a non-finishing destruction does not kill
+        // an active transfer.
         super.cleanUpFlutterEngine(flutterEngine)
     }
 

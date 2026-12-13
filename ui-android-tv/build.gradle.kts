@@ -130,11 +130,10 @@ dependencies {
     implementation("androidx.tv:tv-material:1.0.1")
     implementation("androidx.tv:tv-foundation:1.0.0-alpha12")
 
-    // Compose core & Android 12+ (API 31+) dynamic color extraction
+    // Compose core UI primitives
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.compose.material3:material3")
 
     // Activity, lifecycle, and structured concurrency
     implementation("androidx.activity:activity-compose:1.10.1")

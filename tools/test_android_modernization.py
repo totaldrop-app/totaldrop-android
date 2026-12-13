@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from check_android_modernization import (
     verify_cargokit_gradle,
     verify_flutter_ime_insets_safe,
     verify_flutter_m3_theme_integrity,
+    verify_flutter_ui_ime_insets_safe,
     verify_gradle_sdk_versions,
     verify_gradle_use_legacy_packaging_false,
     verify_lifecycle_teardown_guard,
@@ -88,6 +90,8 @@ class TestManifestConfigurations(unittest.TestCase):
     def test_live_tv_manifest(self) -> None:
         tv_manifest = REPO_ROOT / "ui-android-tv/src/main/AndroidManifest.xml"
         self.assertTrue(tv_manifest.is_file())
+        ok_back, msg_back = verify_manifest_predictive_back(tv_manifest)
+        self.assertTrue(ok_back, msg_back)
         ok_rtl, msg_rtl = verify_manifest_supports_rtl(tv_manifest)
         self.assertTrue(ok_rtl, msg_rtl)
         ok_link, msg_link = verify_manifest_app_links(tv_manifest)
@@ -165,8 +169,32 @@ class TestGradleBuildConfigurations(unittest.TestCase):
             }
         }
         """
-        ok, msg = verify_gradle_use_legacy_packaging_false(invalid_gradle)
+        ok, _ = verify_gradle_use_legacy_packaging_false(invalid_gradle)
         self.assertFalse(ok)
+
+    def test_use_legacy_packaging_ignores_comments(self) -> None:
+        line_commented = """
+        packaging {
+            jniLibs {
+                // useLegacyPackaging = false
+                useLegacyPackaging = true
+            }
+        }
+        """
+        ok, _ = verify_gradle_use_legacy_packaging_false(line_commented)
+        self.assertFalse(ok, "Commented-out line must not satisfy useLegacyPackaging = false")
+
+        block_commented = """
+        /*
+        packaging {
+            jniLibs {
+                useLegacyPackaging = false
+            }
+        }
+        */
+        """
+        ok, _ = verify_gradle_use_legacy_packaging_false(block_commented)
+        self.assertFalse(ok, "Block-commented config must not satisfy useLegacyPackaging = false")
 
     def test_live_tv_gradle_modernization(self) -> None:
         tv_gradle = REPO_ROOT / "ui-android-tv/build.gradle.kts"
@@ -225,7 +253,44 @@ class TestMaterial3AndInsetsInvariants(unittest.TestCase):
         ok, msgs = verify_flutter_m3_theme_integrity(m3_theme)
         self.assertTrue(ok, msgs)
 
+    def test_flutter_ui_ime_insets_multi_file_scan(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            missing_dir = root / "does_not_exist"
+            ok, msgs = verify_flutter_ui_ime_insets_safe(missing_dir)
+            self.assertFalse(ok)
+            self.assertIn("Missing Flutter UI directory", msgs[0])
+
+            empty_dir = root / "empty_ui"
+            empty_dir.mkdir()
+            ok, msgs = verify_flutter_ui_ime_insets_safe(empty_dir)
+            self.assertFalse(ok)
+            self.assertIn("No .dart files", msgs[0])
+
+            ui_dir = root / "ui"
+            (ui_dir / "core").mkdir(parents=True)
+            (ui_dir / "send").mkdir(parents=True)
+            (ui_dir / "core" / "theme.dart").write_text("const ok = true;\n", encoding="utf-8")
+            (ui_dir / "send" / "bad_view.dart").write_text(
+                "final pad = MediaQuery.of(c).viewPadding.bottom + MediaQuery.of(c).viewInsets.bottom;\n",
+                encoding="utf-8",
+            )
+            ok, violations = verify_flutter_ui_ime_insets_safe(ui_dir)
+            self.assertFalse(ok, "Must detect double-padding inside nested lib/ui/**/*.dart files")
+            self.assertTrue(any("bad_view.dart" in v for v in violations))
+
+            (ui_dir / "send" / "bad_view.dart").write_text(
+                "// viewPadding.bottom + viewInsets.bottom is forbidden\nfinal pad = 16.0;\n",
+                encoding="utf-8",
+            )
+            ok, msgs = verify_flutter_ui_ime_insets_safe(ui_dir)
+            self.assertTrue(ok, msgs)
+
     def test_live_flutter_ime_insets(self) -> None:
+        m3_ui_dir = REPO_ROOT / "ui-m3-expressive/lib/ui"
+        ok, msgs = verify_flutter_ui_ime_insets_safe(m3_ui_dir)
+        self.assertTrue(ok, msgs)
+
         m3_theme = REPO_ROOT / "ui-m3-expressive/lib/ui/core/theme.dart"
         ok, msg = verify_flutter_ime_insets_safe(m3_theme)
         self.assertTrue(ok, msg)
@@ -245,13 +310,35 @@ class TestLifecycleAndPredictiveBackBoundary(unittest.TestCase):
                 }
                 super.onDestroy()
             }
+
+            override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+                launches.detach()
+                super.cleanUpFlutterEngine(flutterEngine)
+            }
         }
         """
         ok, msg = verify_lifecycle_teardown_guard(valid_activity)
         self.assertTrue(ok, msg)
 
+    def test_lifecycle_teardown_guard_early_return_and_nested_braces(self) -> None:
+        early_return_activity = """
+        class MainActivity : FlutterActivity() {
+            override fun onDestroy() {
+                if (!isFinishing) {
+                    super.onDestroy()
+                    return
+                }
+                TransferJob.onStop = null
+                TransferJob.end(this)
+                copier.clearAll()
+                super.onDestroy()
+            }
+        }
+        """
+        ok, msg = verify_lifecycle_teardown_guard(early_return_activity)
+        self.assertTrue(ok, msg)
+
     def test_lifecycle_teardown_rejects_unguarded_destruction(self) -> None:
-        # Unguarded: would kill active jobs and delete staged files on screen rotation!
         unguarded_activity = """
         class MainActivity : FlutterActivity() {
             override fun onDestroy() {
@@ -266,8 +353,48 @@ class TestLifecycleAndPredictiveBackBoundary(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("isFinishing", msg)
 
+    def test_lifecycle_teardown_rejects_commented_guard(self) -> None:
+        commented_guard_activity = """
+        class MainActivity : FlutterActivity() {
+            override fun onDestroy() {
+                // if (isFinishing) {
+                TransferJob.onStop = null
+                TransferJob.end(this)
+                copier.clearAll()
+                // }
+                super.onDestroy()
+            }
+        }
+        """
+        ok, msg = verify_lifecycle_teardown_guard(commented_guard_activity)
+        self.assertFalse(ok, "Commented-out isFinishing guard must be rejected")
+        self.assertIn("isFinishing", msg)
+
+    def test_lifecycle_teardown_rejects_unguarded_cleanup_flutter_engine(self) -> None:
+        bypassed_activity = """
+        class MainActivity : FlutterActivity() {
+            override fun onDestroy() {
+                if (isFinishing) {
+                    TransferJob.onStop = null
+                    TransferJob.end(this)
+                    copier.clearAll()
+                }
+                super.onDestroy()
+            }
+
+            override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+                launches.detach()
+                TransferJob.onStop = null
+                TransferJob.end(this)
+                super.cleanUpFlutterEngine(flutterEngine)
+            }
+        }
+        """
+        ok, msg = verify_lifecycle_teardown_guard(bypassed_activity)
+        self.assertFalse(ok, "Unconditional TransferJob teardown in cleanUpFlutterEngine must be rejected")
+        self.assertIn("cleanUpFlutterEngine", msg)
+
     def test_lifecycle_teardown_rejects_missing_cleanups(self) -> None:
-        # Missing copier.clearAll()
         partial_activity = """
         class MainActivity : FlutterActivity() {
             override fun onDestroy() {
@@ -307,33 +434,68 @@ class Test16KbAlignmentBoundary(unittest.TestCase):
     def test_standalone_build_scripts_16kb_assertions(self) -> None:
         arm64_sh = REPO_ROOT / "target-arm64-v8a/build-arm64-v8a.sh"
         x86_64_sh = REPO_ROOT / "target-x86_64/build-x86_64.sh"
-        self.assertIn("max-page-size=16384", arm64_sh.read_text())
-        self.assertIn("max-page-size=16384", x86_64_sh.read_text())
-        self.assertIn("common-page-size=16384", arm64_sh.read_text())
-        self.assertIn("common-page-size=16384", x86_64_sh.read_text())
+        self.assertIn("max-page-size=16384", arm64_sh.read_text(encoding="utf-8"))
+        self.assertIn("max-page-size=16384", x86_64_sh.read_text(encoding="utf-8"))
+        self.assertIn("common-page-size=16384", arm64_sh.read_text(encoding="utf-8"))
+        self.assertIn("common-page-size=16384", x86_64_sh.read_text(encoding="utf-8"))
 
 
 class TestSystemBarContrastBoundary(unittest.TestCase):
     """Probes system bar contrast enforcement flags for edge-to-edge layout."""
 
-    def test_status_bar_contrast_enforcement_disabled(self) -> None:
+    def test_status_and_nav_bar_contrast_enforcement_disabled(self) -> None:
         m3_theme = REPO_ROOT / "ui-m3-expressive/lib/ui/core/theme.dart"
         info = verify_system_bar_contrast_enforcement(m3_theme)
         self.assertTrue(
             info["status_bar_contrast_disabled"],
             "systemStatusBarContrastEnforced: false must be configured for edge-to-edge status bar",
         )
+        self.assertTrue(
+            info["nav_bar_contrast_disabled"],
+            "systemNavigationBarContrastEnforced: false must be configured for edge-to-edge nav bar",
+        )
 
-    def test_system_bar_contrast_enforcement_evaluation(self) -> None:
-        m3_theme = REPO_ROOT / "ui-m3-expressive/lib/ui/core/theme.dart"
-        info = verify_system_bar_contrast_enforcement(m3_theme)
-        # Status bar contrast is properly disabled for edge-to-edge:
-        self.assertTrue(info["status_bar_contrast_disabled"])
-        # Navigation bar contrast flag check:
-        # Note: SPEC.md section 2 R1.2 specified systemStatusBarContrastEnforced = false.
-        # However, for complete Android 10-14 edge-to-edge transparency, systemNavigationBarContrastEnforced
-        # is also evaluated. We verify that status bar is explicitly disabled.
+    def test_contrast_enforcement_ignores_comments(self) -> None:
+        commented_only = """
+        // systemStatusBarContrastEnforced: false,
+        /* systemNavigationBarContrastEnforced: false, */
+        """
+        info = verify_system_bar_contrast_enforcement(commented_only)
+        self.assertFalse(info["status_bar_contrast_disabled"])
+        self.assertFalse(info["nav_bar_contrast_disabled"])
 
+
+class TestWorkspaceAuditCompleteness(unittest.TestCase):
+    """Verifies run_workspace_audit never silently skips missing files and passes cleanly on REPO_ROOT."""
+
+    def test_missing_files_explicitly_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            results = run_workspace_audit(Path(tmp))
+            all_checks = {
+                f"{cat}.{name}": ok
+                for cat, checks in results.items()
+                for name, ok in checks.items()
+            }
+            self.assertGreaterEqual(len(all_checks), 23)
+            self.assertIn("manifests.tv_predictive_back", all_checks)
+            self.assertIn("material3_and_insets.nav_bar_contrast_disabled", all_checks)
+            self.assertIn("material3_and_insets.flutter_ime_insets_safe", all_checks)
+            self.assertTrue(
+                all(ok is False for ok in all_checks.values()),
+                f"Every check must fail when repo files are missing, got: {all_checks}",
+            )
+
+    def test_live_workspace_audit_all_pass(self) -> None:
+        results = run_workspace_audit(REPO_ROOT)
+        failed = [
+            f"{cat}.{name}"
+            for cat, checks in results.items()
+            for name, ok in checks.items()
+            if not ok
+        ]
+        self.assertEqual(failed, [], f"Live workspace audit had failing checks: {failed}")
+        self.assertTrue(results["manifests"]["tv_predictive_back"])
+        self.assertTrue(results["material3_and_insets"]["nav_bar_contrast_disabled"])
 
 
 if __name__ == "__main__":
