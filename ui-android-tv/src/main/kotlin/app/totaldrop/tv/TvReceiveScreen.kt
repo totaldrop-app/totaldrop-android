@@ -54,13 +54,18 @@ import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Surface
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 private enum class TvReceiveStage {
     Entering,
     Connecting,
     Offered,
+    Declining,
     Transferring,
     Done,
     Failed,
@@ -92,6 +97,7 @@ fun TvReceiveScreen(
     var rawCodeInput by remember { mutableStateOf("") }
     var invalidCodeWarning by remember { mutableStateOf(false) }
     var activeStopper by remember { mutableStateOf<TvStopperHandle?>(null) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
     var offer by remember { mutableStateOf<TvIncomingOffer?>(null) }
     var bytesDone by remember { mutableLongStateOf(0L) }
     var bytesTotal by remember { mutableLongStateOf(0L) }
@@ -123,18 +129,34 @@ fun TvReceiveScreen(
         }
     }
 
+    fun stopActiveReceive() {
+        val stopper = activeStopper
+        val job = activeJob
+        val pendingOffer = offer
+        activeStopper = null
+        activeJob = null
+        offer = null
+        stopper?.stop()
+        if (pendingOffer != null) {
+            bridge.disposeOffer(pendingOffer)
+        }
+        if (job != null && job.isActive) {
+            // The active coroutine closes stopper inside its NonCancellable finally block
+            // strictly after the native JNI call returns.
+            job.cancel()
+        } else {
+            stopper?.close()
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
-            activeStopper?.stop()
-            activeStopper?.close()
+            stopActiveReceive()
         }
     }
 
     fun resetToEntering() {
-        activeStopper?.stop()
-        activeStopper?.close()
-        activeStopper = null
-        offer = null
+        stopActiveReceive()
         summary = null
         failure = null
         bytesDone = 0L
@@ -151,29 +173,54 @@ fun TvReceiveScreen(
         }
         invalidCodeWarning = false
         rawCodeInput = normalized
+        stopActiveReceive()
         val stopper = bridge.newStopper()
-        activeStopper?.close()
         activeStopper = stopper
         stage = TvReceiveStage.Connecting
-        scope.launch {
-            val result = bridge.connectReceive(
-                server = serverUrl,
-                code = normalized,
-                privacy = privacyRelayOnly,
-                stopper = stopper,
-            )
-            result.fold(
-                onSuccess = { incoming ->
-                    offer = incoming
-                    stage = TvReceiveStage.Offered
-                },
-                onFailure = { err ->
-                    failure = (err as? TvTransferError)
-                        ?: TvTransferError(TvErrorKind.Other, err.message.orEmpty())
-                    stage = TvReceiveStage.Failed
-                },
-            )
+        val handedOff = java.util.concurrent.atomic.AtomicBoolean(false)
+        val connectJob = scope.launch {
+            try {
+                val result = bridge.connectReceive(
+                    server = serverUrl,
+                    code = normalized,
+                    privacy = privacyRelayOnly,
+                    stopper = stopper,
+                )
+                result.fold(
+                    onSuccess = { incoming ->
+                        if (isActive && activeStopper === stopper) {
+                            offer = incoming
+                            stage = TvReceiveStage.Offered
+                            handedOff.set(true)
+                        } else {
+                            bridge.disposeOffer(incoming)
+                        }
+                    },
+                    onFailure = { err ->
+                        if (isActive && activeStopper === stopper) {
+                            failure = (err as? TvTransferError)
+                                ?: TvTransferError(TvErrorKind.Other, err.message.orEmpty())
+                            stage = TvReceiveStage.Failed
+                        }
+                    },
+                )
+            } finally {
+                withContext(NonCancellable) {
+                    if (!handedOff.get()) {
+                        stopper.close()
+                        if (activeStopper === stopper) {
+                            activeStopper = null
+                        }
+                    }
+                }
+            }
         }
+        connectJob.invokeOnCompletion {
+            if (!handedOff.get()) {
+                stopper.close()
+            }
+        }
+        activeJob = connectJob
     }
 
     Row(
@@ -204,7 +251,7 @@ fun TvReceiveScreen(
                     )
 
                     // Oversized 10-foot segmented preview pills (Number - Word 1 - Word 2 [+ Word 3])
-                    OversizedCodeSlots(rawInput = rawCodeInput)
+                    OversizedCodeSlots(rawInput = bridge.revealControls(rawCodeInput))
 
                     // Remote-friendly text field with visible focus border
                     var textFocused by remember { mutableStateOf(false) }
@@ -330,7 +377,7 @@ fun TvReceiveScreen(
 
                 TvReceiveStage.Connecting -> {
                     Text(
-                        text = "Connecting with ${rawCodeInput}...",
+                        text = "Connecting with ${bridge.revealControls(rawCodeInput)}...",
                         style = MaterialTheme.typography.headlineMedium,
                     )
                     Text(
@@ -345,11 +392,12 @@ fun TvReceiveScreen(
 
                 TvReceiveStage.Offered -> {
                     val incoming = offer
-                    LaunchedEffect(incoming?.handle) {
-                        // Focus Decline first on TV so an accidental double-tap on OK never auto-saves.
-                        declineButtonFocus.requestFocus()
-                    }
                     if (incoming != null) {
+                        LaunchedEffect(incoming.handle) {
+                            // Focus Decline first on TV so an accidental double-tap on OK never auto-saves.
+                            // Strictly launched only while incoming != null and the Decline button is composed.
+                            declineButtonFocus.requestFocus()
+                        }
                         Text(
                             text = if (incoming.isText) "Incoming Text Note" else "Incoming File Offer",
                             style = MaterialTheme.typography.headlineMedium,
@@ -383,34 +431,54 @@ fun TvReceiveScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                             Button(
                                 onClick = {
+                                    // Transfer ownership of offer and stopper to the accept coroutine.
+                                    offer = null
                                     val stopper = activeStopper ?: bridge.newStopper().also { activeStopper = it }
                                     stage = TvReceiveStage.Transferring
                                     bytesDone = 0L
                                     bytesTotal = incoming.totalBytes
-                                    scope.launch {
-                                        val flow = if (incoming.isText) {
-                                            bridge.acceptText(incoming, stopper)
-                                        } else {
-                                            bridge.acceptOffer(incoming, downloadsDirectory.absolutePath, stopper)
-                                        }
-                                        flow.collect { ev ->
-                                            when (ev.kind) {
-                                                TvEventKind.Progress -> {
-                                                    bytesDone = ev.done
-                                                    bytesTotal = ev.total
+                                    val acceptJob = scope.launch {
+                                        try {
+                                            val flow = if (incoming.isText) {
+                                                bridge.acceptText(incoming, stopper)
+                                            } else {
+                                                bridge.acceptOffer(incoming, downloadsDirectory.absolutePath, stopper)
+                                            }
+                                            flow.collect { ev ->
+                                                if (activeStopper !== stopper) return@collect
+                                                when (ev.kind) {
+                                                    TvEventKind.Progress -> {
+                                                        bytesDone = ev.done
+                                                        bytesTotal = ev.total
+                                                    }
+                                                    TvEventKind.Finished -> {
+                                                        summary = ev.summary
+                                                        stage = TvReceiveStage.Done
+                                                    }
+                                                    TvEventKind.Failed -> {
+                                                        failure = ev.error
+                                                        stage = TvReceiveStage.Failed
+                                                    }
+                                                    else -> Unit
                                                 }
-                                                TvEventKind.Finished -> {
-                                                    summary = ev.summary
-                                                    stage = TvReceiveStage.Done
+                                            }
+                                        } finally {
+                                            withContext(NonCancellable) {
+                                                bridge.disposeOffer(incoming)
+                                                stopper.close()
+                                                if (activeStopper === stopper) {
+                                                    activeStopper = null
                                                 }
-                                                TvEventKind.Failed -> {
-                                                    failure = ev.error
-                                                    stage = TvReceiveStage.Failed
-                                                }
-                                                else -> Unit
                                             }
                                         }
                                     }
+                                    // Dispose on settle outside the launched block so handles are released
+                                    // even if cancellation lands before the coroutine starts executing.
+                                    acceptJob.invokeOnCompletion {
+                                        bridge.disposeOffer(incoming)
+                                        stopper.close()
+                                    }
+                                    activeJob = acceptJob
                                 },
                             ) {
                                 Text(
@@ -420,10 +488,28 @@ fun TvReceiveScreen(
                             }
                             OutlinedButton(
                                 onClick = {
-                                    scope.launch {
-                                        bridge.declineOffer(incoming)
+                                    // Transition out of Offered before clearing offer so LaunchedEffect
+                                    // never requests focus on a detached Decline button FocusRequester.
+                                    stage = TvReceiveStage.Declining
+                                    offer = null
+                                    val stopper = activeStopper
+                                    activeStopper = null
+                                    val declineJob = scope.launch {
+                                        try {
+                                            bridge.declineOffer(incoming)
+                                        } finally {
+                                            withContext(NonCancellable) {
+                                                bridge.disposeOffer(incoming)
+                                                stopper?.close()
+                                            }
+                                        }
                                         resetToEntering()
                                     }
+                                    declineJob.invokeOnCompletion {
+                                        bridge.disposeOffer(incoming)
+                                        stopper?.close()
+                                    }
+                                    activeJob = declineJob
                                 },
                                 modifier = Modifier.focusRequester(declineButtonFocus),
                             ) {
@@ -431,6 +517,18 @@ fun TvReceiveScreen(
                             }
                         }
                     }
+                }
+
+                TvReceiveStage.Declining -> {
+                    Text(
+                        text = "Declining Offer...",
+                        style = MaterialTheme.typography.headlineMedium,
+                    )
+                    Text(
+                        text = "Notifying the sender and closing the encrypted session.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
 
                 TvReceiveStage.Transferring -> {
@@ -481,7 +579,7 @@ fun TvReceiveScreen(
                         }
                     } else if (result != null) {
                         Text(
-                            text = "${result.filesOk} file(s) verified (${formatSiBytes(result.bytes)}) saved to ${downloadsDirectory.absolutePath}",
+                            text = "${result.filesOk} file(s) verified (${formatSiBytes(result.bytes)}) saved to ${bridge.revealControls(downloadsDirectory.absolutePath)}",
                             style = MaterialTheme.typography.bodyLarge,
                         )
                     }
@@ -497,7 +595,7 @@ fun TvReceiveScreen(
                         color = MaterialTheme.colorScheme.error,
                     )
                     Text(
-                        text = "${failure?.kind ?: TvErrorKind.Other}: ${failure?.detail.orEmpty()}",
+                        text = "${failure?.kind ?: TvErrorKind.Other}: ${bridge.revealControls(failure?.detail.orEmpty())}",
                         style = MaterialTheme.typography.bodyLarge,
                     )
                     Button(onClick = ::resetToEntering) {
