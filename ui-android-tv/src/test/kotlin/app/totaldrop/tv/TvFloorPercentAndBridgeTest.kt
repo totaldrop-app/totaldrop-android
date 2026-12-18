@@ -139,7 +139,7 @@ class TvFloorPercentAndBridgeTest {
 
     @Test
     fun `streamEventsWith drops nonterminal events arriving after terminal event`() = runTest {
-        val events = NativeTotalDropRustBridge.streamEventsWith { sink ->
+        val events = NativeTotalDropRustBridge.streamEventsWith(isNativeAvailable = true) { sink ->
             sink.onEventJson("""{"kind":"Progress","words":[],"done":10,"total":100}""")
             sink.onEventJson("""{"kind":"Failed","words":[],"error":{"kind":"Other","detail":"stopped"}}""")
             sink.onEventJson("""{"kind":"Progress","words":[],"done":50,"total":100}""")
