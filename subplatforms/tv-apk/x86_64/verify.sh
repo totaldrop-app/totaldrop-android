@@ -18,8 +18,14 @@ if [ "${1:-}" = "--check-recipe" ]; then
   sh -n "$UNIT_DIR/verify.sh"
   grep -q 'subplatforms/tv-apk/x86_64/' "$WORKFLOW"
   # PR dry-run packaging checks must never request OIDC or attestation write scopes.
-  ! grep -q 'id-token: write' "$WORKFLOW"
-  ! grep -q 'attestations: write' "$WORKFLOW"
+  if grep -q 'id-token: write' "$WORKFLOW"; then
+    echo "forbidden id-token: write permission in $WORKFLOW" >&2
+    exit 1
+  fi
+  if grep -q 'attestations: write' "$WORKFLOW"; then
+    echo "forbidden attestations: write permission in $WORKFLOW" >&2
+    exit 1
+  fi
   echo "verify check ok: android-tv-apk-x86_64"
   exit 0
 fi

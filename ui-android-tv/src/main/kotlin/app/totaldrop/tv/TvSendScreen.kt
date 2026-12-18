@@ -133,8 +133,8 @@ fun TvSendScreen(
         val stopper = bridge.newStopper()
         activeStopper = stopper
         stage = TvSendStage.Preparing
-        activeJob = scope.launch {
-            var unconsumedSession: TvSendSession? = null
+        val job = scope.launch {
+            var registeredSession: TvSendSession? = null
             try {
                 val preparedResult = if (sendTextMode) {
                     bridge.prepareSendText(
@@ -156,15 +156,16 @@ fun TvSendScreen(
 
                 preparedResult.fold(
                     onSuccess = { prepared ->
-                        unconsumedSession = prepared
+                        registeredSession = prepared
                         if (!isActive || activeStopper !== stopper) {
                             return@fold
                         }
                         session = prepared
                         bytesTotal = prepared.totalBytes
                         stage = TvSendStage.WaitingForPeer
-                        // runSend takes ownership of prepared.handle inside Rust.
-                        unconsumedSession = null
+                        // Keep registeredSession non-null until finally: disposeSendSession is
+                        // idempotent after Rust's take_send consumes the handle, and cleans up
+                        // if cancellation skips native entry.
                         bridge.runSend(prepared, stopper).collect { ev ->
                             if (activeStopper !== stopper) return@collect
                             when (ev.kind) {
@@ -199,7 +200,7 @@ fun TvSendScreen(
                 )
             } finally {
                 withContext(NonCancellable) {
-                    unconsumedSession?.let(bridge::disposeSendSession)
+                    registeredSession?.let(bridge::disposeSendSession)
                     stopper.close()
                     if (activeStopper === stopper) {
                         activeStopper = null
@@ -207,6 +208,10 @@ fun TvSendScreen(
                 }
             }
         }
+        job.invokeOnCompletion {
+            stopper.close()
+        }
+        activeJob = job
     }
 
     when (stage) {

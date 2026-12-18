@@ -65,6 +65,7 @@ private enum class TvReceiveStage {
     Entering,
     Connecting,
     Offered,
+    Declining,
     Transferring,
     Done,
     Failed,
@@ -176,8 +177,8 @@ fun TvReceiveScreen(
         val stopper = bridge.newStopper()
         activeStopper = stopper
         stage = TvReceiveStage.Connecting
-        activeJob = scope.launch {
-            var handoffToOffer = false
+        val handedOff = java.util.concurrent.atomic.AtomicBoolean(false)
+        val connectJob = scope.launch {
             try {
                 val result = bridge.connectReceive(
                     server = serverUrl,
@@ -190,7 +191,7 @@ fun TvReceiveScreen(
                         if (isActive && activeStopper === stopper) {
                             offer = incoming
                             stage = TvReceiveStage.Offered
-                            handoffToOffer = true
+                            handedOff.set(true)
                         } else {
                             bridge.disposeOffer(incoming)
                         }
@@ -205,7 +206,7 @@ fun TvReceiveScreen(
                 )
             } finally {
                 withContext(NonCancellable) {
-                    if (!handoffToOffer) {
+                    if (!handedOff.get()) {
                         stopper.close()
                         if (activeStopper === stopper) {
                             activeStopper = null
@@ -214,6 +215,12 @@ fun TvReceiveScreen(
                 }
             }
         }
+        connectJob.invokeOnCompletion {
+            if (!handedOff.get()) {
+                stopper.close()
+            }
+        }
+        activeJob = connectJob
     }
 
     Row(
@@ -385,11 +392,12 @@ fun TvReceiveScreen(
 
                 TvReceiveStage.Offered -> {
                     val incoming = offer
-                    LaunchedEffect(incoming?.handle) {
-                        // Focus Decline first on TV so an accidental double-tap on OK never auto-saves.
-                        declineButtonFocus.requestFocus()
-                    }
                     if (incoming != null) {
+                        LaunchedEffect(incoming.handle) {
+                            // Focus Decline first on TV so an accidental double-tap on OK never auto-saves.
+                            // Strictly launched only while incoming != null and the Decline button is composed.
+                            declineButtonFocus.requestFocus()
+                        }
                         Text(
                             text = if (incoming.isText) "Incoming Text Note" else "Incoming File Offer",
                             style = MaterialTheme.typography.headlineMedium,
@@ -429,10 +437,8 @@ fun TvReceiveScreen(
                                     stage = TvReceiveStage.Transferring
                                     bytesDone = 0L
                                     bytesTotal = incoming.totalBytes
-                                    activeJob = scope.launch {
-                                        var offerConsumed = false
+                                    val acceptJob = scope.launch {
                                         try {
-                                            offerConsumed = true
                                             val flow = if (incoming.isText) {
                                                 bridge.acceptText(incoming, stopper)
                                             } else {
@@ -458,9 +464,7 @@ fun TvReceiveScreen(
                                             }
                                         } finally {
                                             withContext(NonCancellable) {
-                                                if (!offerConsumed) {
-                                                    bridge.disposeOffer(incoming)
-                                                }
+                                                bridge.disposeOffer(incoming)
                                                 stopper.close()
                                                 if (activeStopper === stopper) {
                                                     activeStopper = null
@@ -468,6 +472,13 @@ fun TvReceiveScreen(
                                             }
                                         }
                                     }
+                                    // Dispose on settle outside the launched block so handles are released
+                                    // even if cancellation lands before the coroutine starts executing.
+                                    acceptJob.invokeOnCompletion {
+                                        bridge.disposeOffer(incoming)
+                                        stopper.close()
+                                    }
+                                    activeJob = acceptJob
                                 },
                             ) {
                                 Text(
@@ -477,19 +488,28 @@ fun TvReceiveScreen(
                             }
                             OutlinedButton(
                                 onClick = {
+                                    // Transition out of Offered before clearing offer so LaunchedEffect
+                                    // never requests focus on a detached Decline button FocusRequester.
+                                    stage = TvReceiveStage.Declining
                                     offer = null
                                     val stopper = activeStopper
                                     activeStopper = null
-                                    scope.launch {
+                                    val declineJob = scope.launch {
                                         try {
                                             bridge.declineOffer(incoming)
                                         } finally {
                                             withContext(NonCancellable) {
+                                                bridge.disposeOffer(incoming)
                                                 stopper?.close()
                                             }
                                         }
                                         resetToEntering()
                                     }
+                                    declineJob.invokeOnCompletion {
+                                        bridge.disposeOffer(incoming)
+                                        stopper?.close()
+                                    }
+                                    activeJob = declineJob
                                 },
                                 modifier = Modifier.focusRequester(declineButtonFocus),
                             ) {
@@ -497,6 +517,18 @@ fun TvReceiveScreen(
                             }
                         }
                     }
+                }
+
+                TvReceiveStage.Declining -> {
+                    Text(
+                        text = "Declining Offer...",
+                        style = MaterialTheme.typography.headlineMedium,
+                    )
+                    Text(
+                        text = "Notifying the sender and closing the encrypted session.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
 
                 TvReceiveStage.Transferring -> {

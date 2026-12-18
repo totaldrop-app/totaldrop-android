@@ -3,7 +3,9 @@
 
 package app.totaldrop.tv
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,6 +13,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class TvFloorPercentAndBridgeTest {
     @Test
@@ -105,5 +110,40 @@ class TvFloorPercentAndBridgeTest {
         assertEquals(201, events.size)
         assertEquals(TvEventKind.Finished, events.last().kind)
         assertEquals("hi", events.last().summary?.text)
+    }
+
+    @Test
+    fun `runCancellableRegistration disposes handle when cancelled during IO completion`() = runTest {
+        val disposed = CopyOnWriteArrayList<Long>()
+        val started = CountDownLatch(1)
+        val allowFinish = CountDownLatch(1)
+        val job = launch {
+            NativeTotalDropRustBridge.runCancellableRegistration(
+                dispatcher = Dispatchers.IO,
+                onDispose = { disposed.add(it) },
+            ) {
+                started.countDown()
+                allowFinish.await()
+                Result.success(99L)
+            }
+        }
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        job.cancel()
+        allowFinish.countDown()
+        job.join()
+        assertEquals(listOf(99L), disposed)
+    }
+
+    @Test
+    fun `runCancellableRegistration preserves handle on normal completion`() = runTest {
+        val disposed = CopyOnWriteArrayList<Long>()
+        val result = NativeTotalDropRustBridge.runCancellableRegistration(
+            dispatcher = Dispatchers.IO,
+            onDispose = { disposed.add(it) },
+        ) {
+            Result.success(77L)
+        }
+        assertEquals(Result.success(77L), result)
+        assertTrue(disposed.isEmpty())
     }
 }
