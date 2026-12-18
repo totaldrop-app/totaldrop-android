@@ -117,7 +117,7 @@ class TvFloorPercentAndBridgeTest {
         val disposed = CopyOnWriteArrayList<Long>()
         val started = CountDownLatch(1)
         val allowFinish = CountDownLatch(1)
-        val job = launch {
+        val job = launch(Dispatchers.Default) {
             NativeTotalDropRustBridge.runCancellableRegistration(
                 dispatcher = Dispatchers.IO,
                 onDispose = { disposed.add(it) },
