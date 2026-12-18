@@ -24,6 +24,8 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -38,6 +40,7 @@ import java.io.Closeable
 import java.text.NumberFormat
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Error categories surfaced by `totaldrop-tv-jni` (`crates/totaldrop-tv-jni`,
@@ -405,7 +408,7 @@ class NativeTotalDropRustBridge : TotalDropRustBridge {
         strong: Boolean,
         privacy: Boolean,
         stopper: TvStopperHandle,
-    ): Result<TvSendSession> = withContext(Dispatchers.IO) {
+    ): Result<TvSendSession> = runCancellableRegistration(onDispose = ::disposeSendSession) {
         ensureBridgeReady {
             val json = nativePrepareSendJson(
                 server = server,
@@ -424,7 +427,7 @@ class NativeTotalDropRustBridge : TotalDropRustBridge {
         strong: Boolean,
         privacy: Boolean,
         stopper: TvStopperHandle,
-    ): Result<TvSendSession> = withContext(Dispatchers.IO) {
+    ): Result<TvSendSession> = runCancellableRegistration(onDispose = ::disposeSendSession) {
         ensureBridgeReady {
             val json = nativePrepareSendTextJson(
                 server = server,
@@ -449,7 +452,7 @@ class NativeTotalDropRustBridge : TotalDropRustBridge {
         code: String,
         privacy: Boolean,
         stopper: TvStopperHandle,
-    ): Result<TvIncomingOffer> = withContext(Dispatchers.IO) {
+    ): Result<TvIncomingOffer> = runCancellableRegistration(onDispose = ::disposeOffer) {
         ensureBridgeReady {
             val json = nativeConnectReceiveJson(
                 server = server,
@@ -539,6 +542,29 @@ class NativeTotalDropRustBridge : TotalDropRustBridge {
             } catch (_: UnsatisfiedLinkError) {
                 false
             }
+
+        /**
+         * Executes a blocking native registration call on [dispatcher], capturing any
+         * successfully registered handle before `withContext` checks cancellation so
+         * cancellation racing with native completion disposes the handle and rethrows.
+         */
+        internal suspend fun <T> runCancellableRegistration(
+            dispatcher: CoroutineDispatcher = Dispatchers.IO,
+            onDispose: (T) -> Unit,
+            block: () -> Result<T>,
+        ): Result<T> {
+            val registered = AtomicReference<T?>(null)
+            return try {
+                withContext(dispatcher) {
+                    val result = block()
+                    result.onSuccess { registered.set(it) }
+                    result
+                }
+            } catch (ce: CancellationException) {
+                registered.getAndSet(null)?.let(onDispose)
+                throw ce
+            }
+        }
 
         internal fun streamEventsWith(
             isNativeAvailable: Boolean,
