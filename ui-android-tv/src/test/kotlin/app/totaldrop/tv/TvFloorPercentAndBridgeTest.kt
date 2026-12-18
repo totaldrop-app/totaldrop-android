@@ -127,11 +127,24 @@ class TvFloorPercentAndBridgeTest {
                 Result.success(99L)
             }
         }
-        assertTrue(started.await(5, TimeUnit.SECONDS))
-        job.cancel()
-        allowFinish.countDown()
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            job.cancel()
+        } finally {
+            allowFinish.countDown()
+        }
         job.join()
         assertEquals(listOf(99L), disposed)
+    }
+
+    @Test
+    fun `streamEventsWith drops nonterminal events arriving after terminal event`() = runTest {
+        val events = NativeTotalDropRustBridge.streamEventsWith { sink ->
+            sink.onEventJson("""{"kind":"Progress","words":[],"done":10,"total":100}""")
+            sink.onEventJson("""{"kind":"Failed","words":[],"error":{"kind":"Other","detail":"stopped"}}""")
+            sink.onEventJson("""{"kind":"Progress","words":[],"done":50,"total":100}""")
+        }.toList()
+        assertEquals(listOf(TvEventKind.Progress, TvEventKind.Failed), events.map { it.kind })
     }
 
     @Test

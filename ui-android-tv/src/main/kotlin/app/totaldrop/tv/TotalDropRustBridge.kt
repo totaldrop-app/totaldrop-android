@@ -602,7 +602,7 @@ class NativeTotalDropRustBridge : TotalDropRustBridge {
                             if (terminalEmitted.compareAndSet(false, true)) {
                                 trySendBlocking(event)
                             }
-                        } else {
+                        } else if (!terminalEmitted.get()) {
                             trySend(event)
                         }
                     }
