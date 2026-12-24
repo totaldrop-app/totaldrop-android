@@ -273,6 +273,10 @@ class AppLocalizationsVi extends AppLocalizations {
       'Địa chỉ máy chủ không hợp lệ. Địa chỉ phải bắt đầu bằng wss://.';
 
   @override
+  String get errorRateLimited =>
+      'Thử quá nhiều lần liên tiếp; hãy đợi một lát rồi thử lại.';
+
+  @override
   String get errorConnect =>
       'Không thể kết nối với thiết bị kia. Hãy kiểm tra cả hai thiết bị đều đang trực tuyến rồi thử lại.';
 
@@ -355,7 +359,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'Máy chủ điểm hẹn, máy chủ chuyển tiếp và máy chủ STUN của Cloudflare thấy địa chỉ IP của bạn, thiết bị kia cũng thấy khi kết nối trực tiếp (trừ khi bật chế độ riêng tư). Không ai trong số đó thấy tên tệp, nội dung hay khóa, và máy chủ của chúng tôi không lưu nhật ký. Tệp đi trực tiếp giữa các thiết bị khi có thể, nếu không thì qua máy chủ chuyển tiếp; dù cách nào cũng được mã hóa đầu cuối.';
+      'Máy chủ điểm hẹn, máy chủ chuyển tiếp và máy chủ STUN của Cloudflare thấy địa chỉ IP của bạn, thiết bị kia cũng thấy khi kết nối trực tiếp (trừ khi bật chế độ riêng tư). Không ai trong số đó thấy tên tệp, nội dung hay khóa. Bản thân máy chủ của chúng tôi không lưu nhật ký, nhưng Cloudflare, nơi vận hành các máy chủ này, lưu giữ một mẫu các yêu cầu kèm địa chỉ IP trong ít nhất 31 ngày. Tệp đi trực tiếp giữa các thiết bị khi có thể, nếu không thì qua máy chủ chuyển tiếp; dù cách nào cũng được mã hóa đầu cuối.';
 
   @override
   String get privacyMode => 'Ẩn địa chỉ của tôi với thiết bị kia';
@@ -559,6 +563,10 @@ class AppLocalizationsVi extends AppLocalizations {
       'TotalDrop đang mở từ gói .pkg, .deb hoặc .rpm, nên cửa sổ đó đã được đưa lên trước. Mỗi lúc chỉ dùng một gói: thoát cửa sổ đó để mở bản này.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'Không thể đọc một số mục từ bản Flatpak. Hãy chọn chúng bằng Thêm tệp, hoặc đóng cửa sổ này rồi thử lại.';
+
+  @override
   String get sendText => 'Gửi văn bản';
 
   @override
@@ -602,6 +610,10 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'Văn bản đã gõ được giữ nguyên; không dùng bảng nhớ tạm.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'Các tệp đã chọn được giữ nguyên; không dùng bảng nhớ tạm.';
 
   @override
   String get sendTextShortened =>
@@ -666,4 +678,66 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'Cài đặt pin';
+
+  @override
+  String get receiveScanQr => 'Quét mã QR';
+
+  @override
+  String get receiveScanQrHint =>
+      'Hướng camera vào mã QR trên màn hình người gửi.';
+
+  @override
+  String get receiveCameraDenied =>
+      'Chưa cho phép truy cập camera. Bạn vẫn có thể nhập hoặc dán mã.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'Thiết bị này không có camera khả dụng. Hãy nhập hoặc dán mã thay thế.';
+
+  @override
+  String get receiveWith => 'Nhận bằng TotalDrop';
+
+  @override
+  String get shareText => 'Chia sẻ văn bản';
+
+  @override
+  String get openLink => 'Mở liên kết';
+
+  @override
+  String get openLinkTitle => 'Mở liên kết này?';
+
+  @override
+  String get openLinkBody =>
+      'Địa chỉ bên dưới sẽ được mở trong trình duyệt của bạn.';
+
+  @override
+  String get openLinkConfirm => 'Mở';
+
+  @override
+  String get openLinkFailed =>
+      'Không có ứng dụng nào trên thiết bị này mở được liên kết.';
+
+  @override
+  String get settingsShortcut => 'Phím tắt';
+
+  @override
+  String get settingsShortcutBody =>
+      'Mở TotalDrop từ bất cứ đâu với văn bản trong khay nhớ tạm sẵn sàng để gửi. Không có gì được gửi cho đến khi bạn tạo mã.';
+
+  @override
+  String get settingsShortcutUnset => 'Chưa đặt';
+
+  @override
+  String get settingsShortcutSet => 'Đặt phím tắt';
+
+  @override
+  String get settingsShortcutChange => 'Đổi phím tắt';
+
+  @override
+  String get settingsShortcutManual =>
+      'Môi trường màn hình này không đặt phím tắt ứng dụng từ đây. Hãy gán một phím trong cài đặt màn hình hoặc trình quản lý cửa sổ cho lệnh:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'Lần truyền này vượt quá giới hạn dung lượng của máy chủ chuyển tiếp được lưu trữ. Hãy tắt chế độ riêng tư để truyền trực tiếp hoặc dùng máy chủ chuyển tiếp tự lưu trữ.';
 }

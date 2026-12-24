@@ -288,6 +288,10 @@ class AppLocalizationsFi extends AppLocalizations {
       'Palvelimen osoite ei ole kelvollinen. Sen on alettava wss://.';
 
   @override
+  String get errorRateLimited =>
+      'Liian monta yritystä peräkkäin; odota hetki ja yritä uudelleen.';
+
+  @override
   String get errorConnect =>
       'Toiseen laitteeseen ei saatu yhteyttä. Varmista, että molemmat laitteet ovat verkossa, ja yritä uudelleen.';
 
@@ -371,7 +375,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'Kohtauspalvelin, välityspalvelin ja Cloudflaren STUN-palvelin näkevät IP-osoitteesi, ja niin näkee myös toinen laite, kun yhdistätte suoraan (ellei yksityisyystila ole käytössä). Mikään niistä ei näe tiedostojen nimiä, sisältöä tai avaimia, eivätkä palvelimemme tallenna lokeja. Tiedostot kulkevat suoraan laitteiden välillä aina kun mahdollista, muuten välityspalvelimen kautta; ne ovat päästä päähän salattuja kummassakin tapauksessa.';
+      'Kohtauspalvelin, välityspalvelin ja Cloudflaren STUN-palvelin näkevät IP-osoitteesi, ja niin näkee myös toinen laite, kun yhdistätte suoraan (ellei yksityisyystila ole käytössä). Mikään niistä ei näe tiedostojen nimiä, sisältöä tai avaimia. Palvelimemme eivät itse tallenna lokeja, mutta niitä ylläpitävä Cloudflare säilyttää otoksen pyynnöistä IP-osoitteineen vähintään 31 päivää. Tiedostot kulkevat suoraan laitteiden välillä aina kun mahdollista, muuten välityspalvelimen kautta; ne ovat päästä päähän salattuja kummassakin tapauksessa.';
 
   @override
   String get privacyMode => 'Piilota osoitteeni toiselta laitteelta';
@@ -577,6 +581,10 @@ class AppLocalizationsFi extends AppLocalizations {
       'TotalDrop on jo auki .pkg-, .deb- tai .rpm-paketista, joten sen ikkuna tuotiin eteen. Käytä vain yhtä pakettia kerrallaan: sulje se ikkuna avataksesi tämän.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'Joitakin kohteita ei voi lukea Flatpakista. Valitse ne kohdasta Lisää tiedostoja tai sulje tämä ikkuna ja yritä uudelleen.';
+
+  @override
   String get sendText => 'Lähetä tekstiä';
 
   @override
@@ -620,6 +628,10 @@ class AppLocalizationsFi extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'Jo kirjoitettu teksti säilytettiin, leikepöytää ei käytetty.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'Jo valitut tiedostot säilytettiin, leikepöytää ei käytetty.';
 
   @override
   String get sendTextShortened =>
@@ -684,4 +696,65 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'Akkuasetukset';
+
+  @override
+  String get receiveScanQr => 'Lue QR-koodi';
+
+  @override
+  String get receiveScanQrHint =>
+      'Osoita kameralla lähettäjän näytöllä näkyvää QR-koodia.';
+
+  @override
+  String get receiveCameraDenied =>
+      'Kameran käyttöä ei sallittu. Voit silti kirjoittaa tai liittää koodin.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'Tässä laitteessa ei ole käytettävää kameraa. Kirjoita tai liitä koodi sen sijaan.';
+
+  @override
+  String get receiveWith => 'Vastaanota TotalDropilla';
+
+  @override
+  String get shareText => 'Jaa teksti';
+
+  @override
+  String get openLink => 'Avaa linkki';
+
+  @override
+  String get openLinkTitle => 'Avataanko tämä linkki?';
+
+  @override
+  String get openLinkBody => 'Alla oleva osoite avautuu selaimessasi.';
+
+  @override
+  String get openLinkConfirm => 'Avaa';
+
+  @override
+  String get openLinkFailed =>
+      'Mikään tämän laitteen sovellus ei voinut avata linkkiä.';
+
+  @override
+  String get settingsShortcut => 'Pikanäppäin';
+
+  @override
+  String get settingsShortcutBody =>
+      'Avaa TotalDrop mistä tahansa leikepöydän teksti valmiina lähetettäväksi. Mitään ei lähetetä ennen kuin luot koodin.';
+
+  @override
+  String get settingsShortcutUnset => 'Ei asetettu';
+
+  @override
+  String get settingsShortcutSet => 'Aseta pikanäppäin';
+
+  @override
+  String get settingsShortcutChange => 'Vaihda pikanäppäin';
+
+  @override
+  String get settingsShortcutManual =>
+      'Tämä työpöytä ei aseta sovellusten pikanäppäimiä täältä. Sido näppäin työpöydän tai ikkunointiohjelman asetuksissa komentoon:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'Tämä siirto ylittää ylläpidetyn välityspalvelimen kokorajan. Poista yksityisyystila käytöstä suoraa siirtoa varten tai käytä itse ylläpidettyä välityspalvelinta.';
 }

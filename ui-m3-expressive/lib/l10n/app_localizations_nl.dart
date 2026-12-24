@@ -288,6 +288,10 @@ class AppLocalizationsNl extends AppLocalizations {
       'Het serveradres is niet geldig. Het moet beginnen met wss://.';
 
   @override
+  String get errorRateLimited =>
+      'Te vaak achter elkaar geprobeerd; wacht even en probeer het opnieuw.';
+
+  @override
   String get errorConnect =>
       'Kan geen verbinding maken met het andere apparaat. Controleer of beide apparaten online zijn en probeer het opnieuw.';
 
@@ -373,7 +377,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'De ontmoetingsserver, de relayserver en de STUN-server van Cloudflare zien je IP-adres, en het andere apparaat ook bij een rechtstreekse verbinding (tenzij de privacymodus aan staat). Geen van hen ziet bestandsnamen, inhoud of sleutels, en onze servers houden geen logboeken bij. Bestanden gaan waar mogelijk rechtstreeks tussen de apparaten, anders via de relayserver; in beide gevallen zijn ze end-to-end versleuteld.';
+      'De ontmoetingsserver, de relayserver en de STUN-server van Cloudflare zien je IP-adres, en het andere apparaat ook bij een rechtstreekse verbinding (tenzij de privacymodus aan staat). Geen van hen ziet bestandsnamen, inhoud of sleutels. Onze servers houden zelf geen logboeken bij, maar Cloudflare, dat ze draait, bewaart minstens 31 dagen een steekproef van de verzoeken met IP-adressen. Bestanden gaan waar mogelijk rechtstreeks tussen de apparaten, anders via de relayserver; in beide gevallen zijn ze end-to-end versleuteld.';
 
   @override
   String get privacyMode => 'Mijn adres verbergen voor het andere apparaat';
@@ -583,6 +587,10 @@ class AppLocalizationsNl extends AppLocalizations {
       'TotalDrop is al geopend vanuit het .pkg-, .deb- of .rpm-pakket, dus dat venster is naar voren gehaald. Gebruik één pakket tegelijk: sluit dat venster om dit te openen.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'Sommige items kunnen niet vanuit de Flatpak worden gelezen. Kies ze met Bestanden toevoegen, of sluit dit venster en probeer het opnieuw.';
+
+  @override
   String get sendText => 'Tekst versturen';
 
   @override
@@ -626,6 +634,10 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'De al getypte tekst is bewaard; het klembord is niet gebruikt.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'De al geselecteerde bestanden zijn bewaard; het klembord is niet gebruikt.';
 
   @override
   String get sendTextShortened =>
@@ -692,4 +704,66 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'Batterij-instellingen';
+
+  @override
+  String get receiveScanQr => 'QR-code scannen';
+
+  @override
+  String get receiveScanQrHint =>
+      'Richt de camera op de QR-code op het scherm van de verzender.';
+
+  @override
+  String get receiveCameraDenied =>
+      'Cameratoegang is niet toegestaan. U kunt de code nog steeds typen of plakken.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'Er is geen camera beschikbaar op dit apparaat. Typ of plak in plaats daarvan de code.';
+
+  @override
+  String get receiveWith => 'Ontvangen met TotalDrop';
+
+  @override
+  String get shareText => 'Tekst delen';
+
+  @override
+  String get openLink => 'Link openen';
+
+  @override
+  String get openLinkTitle => 'Deze link openen?';
+
+  @override
+  String get openLinkBody =>
+      'Het onderstaande adres wordt geopend in uw browser.';
+
+  @override
+  String get openLinkConfirm => 'Openen';
+
+  @override
+  String get openLinkFailed =>
+      'Geen enkele app op dit apparaat kon de link openen.';
+
+  @override
+  String get settingsShortcut => 'Sneltoets';
+
+  @override
+  String get settingsShortcutBody =>
+      'Open TotalDrop overal met de tekst van het klembord klaar om te versturen. Er wordt niets verstuurd totdat je een code aanmaakt.';
+
+  @override
+  String get settingsShortcutUnset => 'Niet ingesteld';
+
+  @override
+  String get settingsShortcutSet => 'Sneltoets instellen';
+
+  @override
+  String get settingsShortcutChange => 'Sneltoets wijzigen';
+
+  @override
+  String get settingsShortcutManual =>
+      'Deze werkomgeving stelt hier geen programmasneltoetsen in. Koppel in de instellingen van je werkomgeving of vensterbeheerder een toets aan:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'Deze overdracht overschrijdt de groottelimiet van de gehoste relay. Schakel de privacymodus uit voor een directe overdracht of gebruik een zelfgehoste relay.';
 }

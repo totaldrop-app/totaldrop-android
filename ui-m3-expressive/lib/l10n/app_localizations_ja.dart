@@ -266,6 +266,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get errorBadServer => 'サーバーのアドレスが無効です。「wss://」で始まる必要があります。';
 
   @override
+  String get errorRateLimited => '試行の間隔が短すぎます。少し待ってからやり直してください。';
+
+  @override
   String get errorConnect =>
       '相手のデバイスに接続できませんでした。両方のデバイスがオンラインであることを確認して、もう一度お試しください。';
 
@@ -342,7 +345,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      '仲介サーバー、リレー、Cloudflare の STUN サーバーにはあなたの IP アドレスが見えます。直接接続した場合は相手のデバイスにも見えます（プライバシーモードがオンの場合を除く）。いずれもファイル名、内容、鍵は見えず、私たちのサーバーはログを残しません。ファイルは可能であればデバイス間で直接、そうでなければリレーを経由して送られます。どちらの場合もエンドツーエンドで暗号化されます。';
+      '仲介サーバー、リレー、Cloudflare の STUN サーバーにはあなたの IP アドレスが見えます。直接接続した場合は相手のデバイスにも見えます（プライバシーモードがオンの場合を除く）。いずれもファイル名、内容、鍵は見えません。私たちのサーバー自身はログを残しませんが、サーバーを運用する Cloudflare は IP アドレスを含むリクエストのサンプルを少なくとも 31 日間保持します。ファイルは可能であればデバイス間で直接、そうでなければリレーを経由して送られます。どちらの場合もエンドツーエンドで暗号化されます。';
 
   @override
   String get privacyMode => '相手のデバイスに自分のアドレスを隠す';
@@ -539,6 +542,10 @@ class AppLocalizationsJa extends AppLocalizations {
       'TotalDrop はすでに .pkg・.deb・.rpm パッケージ版で開いているため、そのウィンドウを前面に出しました。パッケージは一度に 1 つだけ使ってください。こちらを開くには、そのウィンドウを終了してください。';
 
   @override
+  String get sendFlatpakUnreadable =>
+      '一部の項目は Flatpak 版からは読み取れません。「ファイルを追加」で選ぶか、このウィンドウを閉じてやり直してください。';
+
+  @override
   String get sendText => 'テキストを送信';
 
   @override
@@ -579,6 +586,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get sendClipboardKept => '入力済みのテキストはそのままです。クリップボードは使われていません。';
+
+  @override
+  String get sendClipboardFilesKept => '選択済みのファイルはそのままです。クリップボードは使われていません。';
 
   @override
   String get sendTextShortened => 'テキストの冒頭だけを表示しています。送信されるのは全文です。';
@@ -639,4 +649,63 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'バッテリー設定';
+
+  @override
+  String get receiveScanQr => 'QRコードを読み取る';
+
+  @override
+  String get receiveScanQrHint => '送信側の画面にあるQRコードにカメラを向けてください。';
+
+  @override
+  String get receiveCameraDenied =>
+      'カメラへのアクセスが許可されませんでした。コードの入力や貼り付けは引き続き使えます。';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'この端末ではカメラを利用できません。コードを入力するか貼り付けてください。';
+
+  @override
+  String get receiveWith => 'TotalDropで受信';
+
+  @override
+  String get shareText => 'テキストを共有';
+
+  @override
+  String get openLink => 'リンクを開く';
+
+  @override
+  String get openLinkTitle => 'このリンクを開きますか？';
+
+  @override
+  String get openLinkBody => '下のアドレスがブラウザーで開きます。';
+
+  @override
+  String get openLinkConfirm => '開く';
+
+  @override
+  String get openLinkFailed => 'この端末にはリンクを開けるアプリがありません。';
+
+  @override
+  String get settingsShortcut => 'キーボードショートカット';
+
+  @override
+  String get settingsShortcutBody =>
+      'どこからでもクリップボードのテキストを送信できる状態で TotalDrop を開きます。コードを作成するまで何も送信されません。';
+
+  @override
+  String get settingsShortcutUnset => '未設定';
+
+  @override
+  String get settingsShortcutSet => 'ショートカットを設定';
+
+  @override
+  String get settingsShortcutChange => 'ショートカットを変更';
+
+  @override
+  String get settingsShortcutManual =>
+      'このデスクトップではここからアプリのショートカットを設定できません。デスクトップまたはウィンドウマネージャーの設定でキーを次のコマンドに割り当ててください：';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'この転送はホスト型リレーのサイズ上限を超えています。直接転送するためにプライバシーモードをオフにするか、セルフホスト型リレーを使用してください。';
 }

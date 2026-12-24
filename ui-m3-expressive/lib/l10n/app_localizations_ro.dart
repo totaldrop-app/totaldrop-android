@@ -292,6 +292,10 @@ class AppLocalizationsRo extends AppLocalizations {
       'Adresa serverului nu este validă. Trebuie să înceapă cu wss://.';
 
   @override
+  String get errorRateLimited =>
+      'Prea multe încercări într-un timp scurt; așteptați puțin și încercați din nou.';
+
+  @override
   String get errorConnect =>
       'Nu s-a putut realiza conexiunea cu celălalt dispozitiv. Verificați că ambele dispozitive sunt online și încercați din nou.';
 
@@ -377,7 +381,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'Serverul de întâlnire, serverul releu și serverul STUN al Cloudflare vă văd adresa IP, la fel și celălalt dispozitiv când vă conectați direct (dacă modul de confidențialitate nu este activat). Niciunul nu vede numele fișierelor, conținutul sau cheile, iar serverele noastre nu păstrează jurnale. Fișierele merg direct între dispozitive când se poate, altfel prin serverul releu; în ambele cazuri sunt criptate end-to-end.';
+      'Serverul de întâlnire, serverul releu și serverul STUN al Cloudflare vă văd adresa IP, la fel și celălalt dispozitiv când vă conectați direct (dacă modul de confidențialitate nu este activat). Niciunul nu vede numele fișierelor, conținutul sau cheile. Serverele noastre nu păstrează jurnale proprii, dar Cloudflare, care le operează, păstrează un eșantion al cererilor, cu adresele IP, timp de cel puțin 31 de zile. Fișierele merg direct între dispozitive când se poate, altfel prin serverul releu; în ambele cazuri sunt criptate end-to-end.';
 
   @override
   String get privacyMode => 'Ascunde adresa mea de celălalt dispozitiv';
@@ -587,6 +591,10 @@ class AppLocalizationsRo extends AppLocalizations {
       'TotalDrop este deja deschis din pachetul .pkg, .deb sau .rpm, așa că acea fereastră a fost adusă în față. Folosiți un singur pachet odată: închideți acea fereastră pentru a-l deschide pe acesta.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'Unele elemente nu pot fi citite din Flatpak. Alegeți-le cu Adaugă fișiere sau închideți această fereastră și încercați din nou.';
+
+  @override
   String get sendText => 'Trimite text';
 
   @override
@@ -629,6 +637,10 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'Textul deja scris a fost păstrat; clipboardul nu a fost folosit.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'Fișierele deja selectate au fost păstrate; clipboardul nu a fost folosit.';
 
   @override
   String get sendTextShortened =>
@@ -694,4 +706,65 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'Setările bateriei';
+
+  @override
+  String get receiveScanQr => 'Scanează codul QR';
+
+  @override
+  String get receiveScanQrHint =>
+      'Îndreptați camera spre codul QR de pe ecranul expeditorului.';
+
+  @override
+  String get receiveCameraDenied =>
+      'Accesul la cameră nu a fost permis. Puteți în continuare să tastați sau să lipiți codul.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'Nu este disponibilă nicio cameră pe acest dispozitiv. Tastați sau lipiți codul în schimb.';
+
+  @override
+  String get receiveWith => 'Primește cu TotalDrop';
+
+  @override
+  String get shareText => 'Partajează textul';
+
+  @override
+  String get openLink => 'Deschide linkul';
+
+  @override
+  String get openLinkTitle => 'Deschideți acest link?';
+
+  @override
+  String get openLinkBody => 'Adresa de mai jos se va deschide în browser.';
+
+  @override
+  String get openLinkConfirm => 'Deschide';
+
+  @override
+  String get openLinkFailed =>
+      'Nicio aplicație de pe acest dispozitiv nu a putut deschide linkul.';
+
+  @override
+  String get settingsShortcut => 'Scurtătură de tastatură';
+
+  @override
+  String get settingsShortcutBody =>
+      'Deschideți TotalDrop de oriunde cu textul din clipboard pregătit pentru trimitere. Nimic nu se trimite până nu creați un cod.';
+
+  @override
+  String get settingsShortcutUnset => 'Nesetată';
+
+  @override
+  String get settingsShortcutSet => 'Setează scurtătura';
+
+  @override
+  String get settingsShortcutChange => 'Schimbă scurtătura';
+
+  @override
+  String get settingsShortcutManual =>
+      'Acest mediu desktop nu setează scurtături de aplicații de aici. Asociați o tastă în setările mediului desktop sau ale gestionarului de ferestre cu:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'Acest transfer depășește limita de dimensiune a releului găzduit. Dezactivează modul de confidențialitate pentru un transfer direct sau folosește un releu găzduit propriu.';
 }

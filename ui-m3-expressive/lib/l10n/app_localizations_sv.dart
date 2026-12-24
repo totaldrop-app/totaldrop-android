@@ -288,6 +288,10 @@ class AppLocalizationsSv extends AppLocalizations {
       'Serveradressen är inte giltig. Den måste börja med wss://.';
 
   @override
+  String get errorRateLimited =>
+      'För många försök tätt inpå varandra; vänta ett ögonblick och försök igen.';
+
+  @override
   String get errorConnect =>
       'Kunde inte ansluta till den andra enheten. Kontrollera att båda enheterna är online och försök igen.';
 
@@ -373,7 +377,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'Mötesservern, reläservern och Cloudflares STUN-server ser din IP-adress, och det gör även den andra enheten när ni ansluter direkt (om inte integritetsläget är på). Ingen av dem ser filnamn, innehåll eller nycklar, och våra servrar sparar inga loggar. Filerna går direkt mellan enheterna när det går, annars via reläservern; de är end-to-end-krypterade i båda fallen.';
+      'Mötesservern, reläservern och Cloudflares STUN-server ser din IP-adress, och det gör även den andra enheten när ni ansluter direkt (om inte integritetsläget är på). Ingen av dem ser filnamn, innehåll eller nycklar. Våra servrar sparar inga egna loggar, men Cloudflare, som driver dem, sparar ett urval av förfrågningarna med IP-adresser i minst 31 dagar. Filerna går direkt mellan enheterna när det går, annars via reläservern; de är end-to-end-krypterade i båda fallen.';
 
   @override
   String get privacyMode => 'Dölj min adress för den andra enheten';
@@ -578,6 +582,10 @@ class AppLocalizationsSv extends AppLocalizations {
       'TotalDrop är redan öppet från .pkg-, .deb- eller .rpm-paketet, så det fönstret togs fram. Använd ett paket i taget: avsluta det fönstret för att öppna det här.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'Vissa objekt kan inte läsas från Flatpak. Välj dem med Lägg till filer, eller stäng det här fönstret och försök igen.';
+
+  @override
   String get sendText => 'Skicka text';
 
   @override
@@ -620,6 +628,10 @@ class AppLocalizationsSv extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'Den text som redan skrivits behölls; urklippet användes inte.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'De filer som redan valts behölls; urklippet användes inte.';
 
   @override
   String get sendTextShortened =>
@@ -684,4 +696,65 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'Batteriinställningar';
+
+  @override
+  String get receiveScanQr => 'Skanna QR-kod';
+
+  @override
+  String get receiveScanQrHint =>
+      'Rikta kameran mot QR-koden på avsändarens skärm.';
+
+  @override
+  String get receiveCameraDenied =>
+      'Kameraåtkomst tilläts inte. Du kan fortfarande skriva eller klistra in koden.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'Ingen kamera är tillgänglig på den här enheten. Skriv eller klistra in koden i stället.';
+
+  @override
+  String get receiveWith => 'Ta emot med TotalDrop';
+
+  @override
+  String get shareText => 'Dela text';
+
+  @override
+  String get openLink => 'Öppna länk';
+
+  @override
+  String get openLinkTitle => 'Öppna den här länken?';
+
+  @override
+  String get openLinkBody => 'Adressen nedan öppnas i din webbläsare.';
+
+  @override
+  String get openLinkConfirm => 'Öppna';
+
+  @override
+  String get openLinkFailed =>
+      'Ingen app på den här enheten kunde öppna länken.';
+
+  @override
+  String get settingsShortcut => 'Kortkommando';
+
+  @override
+  String get settingsShortcutBody =>
+      'Öppna TotalDrop var som helst med texten från urklipp redo att skickas. Ingenting skickas förrän du skapar en kod.';
+
+  @override
+  String get settingsShortcutUnset => 'Inte inställt';
+
+  @override
+  String get settingsShortcutSet => 'Ange kortkommando';
+
+  @override
+  String get settingsShortcutChange => 'Ändra kortkommando';
+
+  @override
+  String get settingsShortcutManual =>
+      'Det här skrivbordet ställer inte in programgenvägar härifrån. Knyt en tangent i inställningarna för ditt skrivbord eller din fönsterhanterare till:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'Den här överföringen överskrider storleksgränsen för det värdbaserade reläet. Stäng av integritetsläget för direktöverföring eller använd ett eget relä.';
 }

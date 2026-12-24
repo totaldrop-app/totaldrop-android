@@ -39,7 +39,7 @@ Widget app(Widget home) => MaterialApp(
   home: home,
 );
 
-/// Lets the screen switch finish; the turning mark never settles.
+/// Lets the screen switch finish; the pulsing mark never settles.
 Future<void> settle(WidgetTester tester) async {
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
@@ -82,6 +82,10 @@ class _Rust implements RustLibApi {
   @override
   bool crateApiL10NNeedsEnglish({required String tag, required String key}) =>
       false;
+
+  @override
+  QrGrid crateApiTransferQrForCode({required String code}) =>
+      QrGrid(modules: '${'10' * 220}1', width: 21);
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -213,10 +217,21 @@ void main() {
       // copy says what is now selected.
       final create = find.textContaining(l.sendCreateCode);
       expect(create, findsOneWidget);
+      final button = find.ancestor(
+        of: create,
+        matching: find.byType(FilledButton),
+      );
+      expect(button, findsOneWidget);
+      final buttonSemantics = tester.getSemantics(button);
       expect(
-        tester.getSemantics(create),
-        isSemantics(isLiveRegion: true),
-        reason: 'the selection is read out when the copy ends',
+        buttonSemantics,
+        isSemantics(isButton: true, isLiveRegion: true),
+        reason: 'the selection is read out on the button when the copy ends',
+      );
+      expect(
+        buttonSemantics.label,
+        contains(l.sendCreateCode),
+        reason: 'Announced must not detach the button label in TalkBack',
       );
       semantics.dispose();
     });

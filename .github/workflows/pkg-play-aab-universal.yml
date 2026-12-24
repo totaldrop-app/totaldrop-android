@@ -51,7 +51,7 @@ jobs:
         with:
           name: android-play-aab-universal
           path: |
-            ${{ runner.temp }}/dist-play-aab-universal/totaldrop-android-0.3.0-beta.6-universal.aab
+            ${{ runner.temp }}/dist-play-aab-universal/totaldrop-android-0.4.0-beta.1-universal.aab
             ${{ runner.temp }}/dist-play-aab-universal/SHA256SUMS
           if-no-files-found: error
       # Real compiled & signed release artifacts receive Sigstore OIDC build provenance

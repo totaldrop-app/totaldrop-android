@@ -298,6 +298,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get errorBadServer => 'عنوان الخادم غير صالح. يجب أن يبدأ بـ wss://.';
 
   @override
+  String get errorRateLimited =>
+      'محاولات متكررة جدًا؛ انتظر لحظة ثم حاول مجددًا.';
+
+  @override
   String get errorConnect =>
       'تعذر الاتصال بالجهاز الآخر. تأكد من أن الجهازين كليهما متصلان بالإنترنت، ثم أعد المحاولة.';
 
@@ -378,7 +382,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'يرى خادم الالتقاء وخادم الترحيل وخادم STUN التابع لـ Cloudflare عنوان IP الخاص بك، وكذلك الجهاز الآخر عند الاتصال المباشر (ما لم يكن وضع الخصوصية مفعّلًا). لا يرى أي منها أسماء الملفات أو محتواها أو المفاتيح، ولا تحتفظ خوادمنا بأي سجلات. تنتقل الملفات مباشرة بين الجهازين متى أمكن، وإلا فعبر خادم الترحيل؛ وهي مشفّرة بين الطرفين في الحالتين.';
+      'يرى خادم الالتقاء وخادم الترحيل وخادم STUN التابع لـ Cloudflare عنوان IP الخاص بك، وكذلك الجهاز الآخر عند الاتصال المباشر (ما لم يكن وضع الخصوصية مفعّلًا). لا يرى أي منها أسماء الملفات أو محتواها أو المفاتيح. لا تحتفظ خوادمنا بأي سجلات خاصة بها، لكن Cloudflare، التي تشغّلها، تحتفظ بعيّنة من الطلبات مع عناوين IP مدة لا تقل عن 31 يومًا. تنتقل الملفات مباشرة بين الجهازين متى أمكن، وإلا فعبر خادم الترحيل؛ وهي مشفّرة بين الطرفين في الحالتين.';
 
   @override
   String get privacyMode => 'إخفاء عنواني عن الجهاز الآخر';
@@ -584,6 +588,10 @@ class AppLocalizationsAr extends AppLocalizations {
       'TotalDrop مفتوح بالفعل من حزمة .pkg أو .deb أو .rpm، لذا أُبرزت تلك النافذة. استخدم حزمة واحدة في كل مرة: أغلق تلك النافذة لفتح هذه.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'لا يمكن قراءة بعض العناصر من حزمة Flatpak. اخترها عبر «إضافة ملفات»، أو أغلق هذه النافذة وحاول مرة أخرى.';
+
+  @override
   String get sendText => 'إرسال نص';
 
   @override
@@ -626,6 +634,10 @@ class AppLocalizationsAr extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'تم الإبقاء على النص المكتوب، ولم تُستخدم الحافظة.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'تم الإبقاء على الملفات المحددة، ولم تُستخدم الحافظة.';
 
   @override
   String get sendTextShortened => 'يظهر بداية النص فقط، ويُرسَل كله.';
@@ -688,4 +700,64 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'إعدادات البطارية';
+
+  @override
+  String get receiveScanQr => 'مسح رمز QR';
+
+  @override
+  String get receiveScanQrHint => 'وجّه الكاميرا إلى رمز QR على شاشة المرسِل.';
+
+  @override
+  String get receiveCameraDenied =>
+      'لم يُسمح بالوصول إلى الكاميرا. ما زال بإمكانك كتابة الرمز أو لصقه.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'لا تتوفر كاميرا على هذا الجهاز. اكتب الرمز أو الصقه بدلاً من ذلك.';
+
+  @override
+  String get receiveWith => 'الاستلام عبر TotalDrop';
+
+  @override
+  String get shareText => 'مشاركة النص';
+
+  @override
+  String get openLink => 'فتح الرابط';
+
+  @override
+  String get openLinkTitle => 'فتح هذا الرابط؟';
+
+  @override
+  String get openLinkBody => 'سيُفتح العنوان أدناه في المتصفح.';
+
+  @override
+  String get openLinkConfirm => 'فتح';
+
+  @override
+  String get openLinkFailed =>
+      'لم يتمكن أي تطبيق على هذا الجهاز من فتح الرابط.';
+
+  @override
+  String get settingsShortcut => 'اختصار لوحة المفاتيح';
+
+  @override
+  String get settingsShortcutBody =>
+      'افتح TotalDrop من أي مكان مع تجهيز نص الحافظة للإرسال. لا يُرسل شيء حتى تنشئ رمزًا.';
+
+  @override
+  String get settingsShortcutUnset => 'غير معيّن';
+
+  @override
+  String get settingsShortcutSet => 'تعيين اختصار';
+
+  @override
+  String get settingsShortcutChange => 'تغيير الاختصار';
+
+  @override
+  String get settingsShortcutManual =>
+      'لا تضبط بيئة سطح المكتب هذه اختصارات التطبيقات من هنا. اربط مفتاحًا في إعدادات سطح المكتب أو مدير النوافذ بالأمر:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'يتجاوز هذا النقل حد الحجم لخادم الترحيل المستضاف. أوقف وضع الخصوصية للاتصال المباشر أو استخدم خادم ترحيل مستضافًا ذاتيًا.';
 }

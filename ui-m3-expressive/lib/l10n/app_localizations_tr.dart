@@ -274,6 +274,10 @@ class AppLocalizationsTr extends AppLocalizations {
       'Sunucu adresi geçerli değil. wss:// ile başlamalı.';
 
   @override
+  String get errorRateLimited =>
+      'Çok sık denendi; biraz bekleyip yeniden deneyin.';
+
+  @override
   String get errorConnect =>
       'Diğer cihaza bağlanılamadı. İki cihazın da internete bağlı olduğundan emin olup yeniden deneyin.';
 
@@ -356,7 +360,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'Buluşma sunucusu, aktarma sunucusu ve Cloudflare\'in STUN sunucusu IP adresinizi görür; doğrudan bağlandığınızda (gizlilik modu kapalıysa) karşı cihaz da görür. Hiçbiri dosya adlarını, içerikleri ya da anahtarları görmez ve sunucularımız kayıt tutmaz. Dosyalar mümkünse cihazlar arasında doğrudan, değilse aktarma sunucusu üzerinden gider; her iki durumda da uçtan uca şifrelidir.';
+      'Buluşma sunucusu, aktarma sunucusu ve Cloudflare\'in STUN sunucusu IP adresinizi görür; doğrudan bağlandığınızda (gizlilik modu kapalıysa) karşı cihaz da görür. Hiçbiri dosya adlarını, içerikleri ya da anahtarları görmez. Sunucularımız kendileri kayıt tutmaz, ama onları çalıştıran Cloudflare, IP adresleriyle birlikte isteklerden bir örneklemi en az 31 gün saklar. Dosyalar mümkünse cihazlar arasında doğrudan, değilse aktarma sunucusu üzerinden gider; her iki durumda da uçtan uca şifrelidir.';
 
   @override
   String get privacyMode => 'Adresimi karşı cihazdan gizle';
@@ -562,6 +566,10 @@ class AppLocalizationsTr extends AppLocalizations {
       'TotalDrop zaten .pkg, .deb ya da .rpm paketinden açık, o pencere öne getirildi. Aynı anda tek paket kullanın: bunu açmak için o pencereden çıkın.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'Bazı öğeler Flatpak\'ten okunamıyor. Dosya ekle ile seçin ya da bu pencereyi kapatıp yeniden deneyin.';
+
+  @override
   String get sendText => 'Metin gönder';
 
   @override
@@ -604,6 +612,10 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get sendClipboardKept => 'Yazılmış metin korundu, pano kullanılmadı.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'Seçili dosyalar korundu, pano kullanılmadı.';
 
   @override
   String get sendTextShortened =>
@@ -668,4 +680,65 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'Pil ayarları';
+
+  @override
+  String get receiveScanQr => 'QR kodu tara';
+
+  @override
+  String get receiveScanQrHint =>
+      'Kamerayı gönderenin ekranındaki QR koda tutun.';
+
+  @override
+  String get receiveCameraDenied =>
+      'Kamera izni verilmedi. Kodu yine yazabilir ya da yapıştırabilirsiniz.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'Bu cihazda kullanılabilir kamera yok. Bunun yerine kodu yazın ya da yapıştırın.';
+
+  @override
+  String get receiveWith => 'TotalDrop ile al';
+
+  @override
+  String get shareText => 'Metni paylaş';
+
+  @override
+  String get openLink => 'Bağlantıyı aç';
+
+  @override
+  String get openLinkTitle => 'Bu bağlantı açılsın mı?';
+
+  @override
+  String get openLinkBody => 'Aşağıdaki adres tarayıcınızda açılır.';
+
+  @override
+  String get openLinkConfirm => 'Aç';
+
+  @override
+  String get openLinkFailed =>
+      'Bu cihazda bağlantıyı açabilecek bir uygulama bulunamadı.';
+
+  @override
+  String get settingsShortcut => 'Klavye kısayolu';
+
+  @override
+  String get settingsShortcutBody =>
+      'Panodaki metin göndermeye hazır biçimde TotalDrop\'u her yerden açın. Siz kod oluşturana kadar hiçbir şey gönderilmez.';
+
+  @override
+  String get settingsShortcutUnset => 'Ayarlanmadı';
+
+  @override
+  String get settingsShortcutSet => 'Kısayol ayarla';
+
+  @override
+  String get settingsShortcutChange => 'Kısayolu değiştir';
+
+  @override
+  String get settingsShortcutManual =>
+      'Bu masaüstü uygulama kısayollarını buradan ayarlamaz. Masaüstü veya pencere yöneticisi ayarlarınızda bir tuşu şu komuta bağlayın:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'Bu aktarım, barındırılan aktarma sunucusunun boyut sınırını aşıyor. Doğrudan aktarım için gizlilik modunu kapatın veya kendi barındırdığınız bir aktarma sunucusu kullanın.';
 }

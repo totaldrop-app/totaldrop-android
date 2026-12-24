@@ -21,6 +21,7 @@ from check_android_modernization import (
     verify_gradle_sdk_versions,
     verify_gradle_use_legacy_packaging_false,
     verify_lifecycle_teardown_guard,
+    verify_m3_manifest_permissions,
     verify_manifest_app_links,
     verify_manifest_explicit_permission_removals,
     verify_manifest_predictive_back,
@@ -120,8 +121,25 @@ class TestPermissionInvariants(unittest.TestCase):
 
     def test_live_m3_permission_posture(self) -> None:
         m3_manifest = REPO_ROOT / "ui-m3-expressive/android/app/src/main/AndroidManifest.xml"
-        ok, violations = verify_manifest_prohibited_permissions(m3_manifest)
-        self.assertTrue(ok, f"ui-m3-expressive violated zero-ambient permission posture: {violations}")
+        ok, violations = verify_m3_manifest_permissions(m3_manifest)
+        self.assertTrue(ok, f"ui-m3-expressive violated M3 permission posture (ADR 0023): {violations}")
+
+        missing_optional_feature = """<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.CAMERA"/>
+        </manifest>"""
+        ok_bad, bad_violations = verify_m3_manifest_permissions(missing_optional_feature)
+        self.assertFalse(ok_bad)
+        self.assertEqual(len(bad_violations), 2)
+
+        prohibited_with_camera = """<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.CAMERA"/>
+            <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+            <uses-permission-sdk-23 android:name="com.google.android.gms.permission.AD_ID"/>
+            <uses-feature android:name="android.hardware.camera" android:required="false"/>
+            <uses-feature android:name="android.hardware.camera.any" android:required="false"/>
+        </manifest>"""
+        ok_prohibited, _ = verify_m3_manifest_permissions(prohibited_with_camera)
+        self.assertFalse(ok_prohibited)
 
     def test_live_tv_permission_posture(self) -> None:
         tv_manifest = REPO_ROOT / "ui-android-tv/src/main/AndroidManifest.xml"

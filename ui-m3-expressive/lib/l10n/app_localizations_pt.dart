@@ -293,6 +293,10 @@ class AppLocalizationsPt extends AppLocalizations {
       'O endereço do servidor não é válido. Ele precisa começar com wss://.';
 
   @override
+  String get errorRateLimited =>
+      'Muitas tentativas seguidas; aguarde um instante e tente novamente.';
+
+  @override
   String get errorConnect =>
       'Não foi possível conectar ao outro dispositivo. Verifique se os dois dispositivos estão on-line e tente de novo.';
 
@@ -377,7 +381,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'O servidor de encontro, o servidor de retransmissão e o servidor STUN da Cloudflare veem seu endereço IP, e o outro dispositivo também vê quando vocês se conectam diretamente (a menos que o modo de privacidade esteja ativado). Nenhum deles vê nomes de arquivos, conteúdos ou chaves, e nossos servidores não guardam registros. Os arquivos vão diretamente entre os dispositivos quando possível; caso contrário, passam pelo servidor de retransmissão. Nos dois casos, têm criptografia de ponta a ponta.';
+      'O servidor de encontro, o servidor de retransmissão e o servidor STUN da Cloudflare veem seu endereço IP, e o outro dispositivo também vê quando vocês se conectam diretamente (a menos que o modo de privacidade esteja ativado). Nenhum deles vê nomes de arquivos, conteúdos ou chaves. Nossos servidores não guardam registros próprios, mas a Cloudflare, que os opera, guarda uma amostra das solicitações com endereços IP por pelo menos 31 dias. Os arquivos vão diretamente entre os dispositivos quando possível; caso contrário, passam pelo servidor de retransmissão. Nos dois casos, têm criptografia de ponta a ponta.';
 
   @override
   String get privacyMode => 'Ocultar meu endereço do outro dispositivo';
@@ -590,6 +594,10 @@ class AppLocalizationsPt extends AppLocalizations {
       'O TotalDrop já está aberto pelo pacote .pkg, .deb ou .rpm, então essa janela foi trazida para a frente. Use um pacote por vez: feche essa janela para abrir este.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'Alguns itens não podem ser lidos pelo Flatpak. Escolha-os em Adicionar arquivos ou feche esta janela e tente novamente.';
+
+  @override
   String get sendText => 'Enviar texto';
 
   @override
@@ -632,6 +640,10 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'O texto já digitado foi mantido; a área de transferência não foi usada.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'Os arquivos já selecionados foram mantidos; a área de transferência não foi usada.';
 
   @override
   String get sendTextShortened =>
@@ -698,6 +710,67 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'Configurações de bateria';
+
+  @override
+  String get receiveScanQr => 'Ler código QR';
+
+  @override
+  String get receiveScanQrHint =>
+      'Aponte a câmera para o código QR na tela do remetente.';
+
+  @override
+  String get receiveCameraDenied =>
+      'O acesso à câmera não foi permitido. Você ainda pode digitar ou colar o código.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'Nenhuma câmera está disponível neste dispositivo. Digite ou cole o código.';
+
+  @override
+  String get receiveWith => 'Receber com o TotalDrop';
+
+  @override
+  String get shareText => 'Compartilhar texto';
+
+  @override
+  String get openLink => 'Abrir link';
+
+  @override
+  String get openLinkTitle => 'Abrir este link?';
+
+  @override
+  String get openLinkBody => 'O endereço abaixo será aberto no navegador.';
+
+  @override
+  String get openLinkConfirm => 'Abrir';
+
+  @override
+  String get openLinkFailed =>
+      'Nenhum aplicativo neste dispositivo pôde abrir o link.';
+
+  @override
+  String get settingsShortcut => 'Atalho de teclado';
+
+  @override
+  String get settingsShortcutBody =>
+      'Abra o TotalDrop de qualquer lugar com o texto da área de transferência pronto para enviar. Nada é enviado até você criar um código.';
+
+  @override
+  String get settingsShortcutUnset => 'Não definido';
+
+  @override
+  String get settingsShortcutSet => 'Definir atalho';
+
+  @override
+  String get settingsShortcutChange => 'Alterar atalho';
+
+  @override
+  String get settingsShortcutManual =>
+      'Este ambiente não define atalhos de aplicativos por aqui. Associe uma tecla nas configurações do seu ambiente ou gerenciador de janelas a:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'Esta transferência excede o limite de tamanho do retransmissor hospedado. Desative o modo de privacidade para uma transferência direta ou use um retransmissor próprio.';
 }
 
 /// The translations for Portuguese, as used in Brazil (`pt_BR`).
@@ -988,6 +1061,10 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
       'O endereço do servidor não é válido. Ele precisa começar com wss://.';
 
   @override
+  String get errorRateLimited =>
+      'Muitas tentativas seguidas; aguarde um instante e tente novamente.';
+
+  @override
   String get errorConnect =>
       'Não foi possível conectar ao outro dispositivo. Verifique se os dois dispositivos estão on-line e tente de novo.';
 
@@ -1072,7 +1149,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get settingsPrivacyBody =>
-      'O servidor de encontro, o servidor de retransmissão e o servidor STUN da Cloudflare veem seu endereço IP, e o outro dispositivo também vê quando vocês se conectam diretamente (a menos que o modo de privacidade esteja ativado). Nenhum deles vê nomes de arquivos, conteúdos ou chaves, e nossos servidores não guardam registros. Os arquivos vão diretamente entre os dispositivos quando possível; caso contrário, passam pelo servidor de retransmissão. Nos dois casos, têm criptografia de ponta a ponta.';
+      'O servidor de encontro, o servidor de retransmissão e o servidor STUN da Cloudflare veem seu endereço IP, e o outro dispositivo também vê quando vocês se conectam diretamente (a menos que o modo de privacidade esteja ativado). Nenhum deles vê nomes de arquivos, conteúdos ou chaves. Nossos servidores não guardam registros próprios, mas a Cloudflare, que os opera, guarda uma amostra das solicitações com endereços IP por pelo menos 31 dias. Os arquivos vão diretamente entre os dispositivos quando possível; caso contrário, passam pelo servidor de retransmissão. Nos dois casos, têm criptografia de ponta a ponta.';
 
   @override
   String get privacyMode => 'Ocultar meu endereço do outro dispositivo';
@@ -1285,6 +1362,10 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
       'O TotalDrop já está aberto pelo pacote .pkg, .deb ou .rpm, então essa janela foi trazida para a frente. Use um pacote por vez: feche essa janela para abrir este.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'Alguns itens não podem ser lidos pelo Flatpak. Escolha-os em Adicionar arquivos ou feche esta janela e tente novamente.';
+
+  @override
   String get sendText => 'Enviar texto';
 
   @override
@@ -1327,6 +1408,10 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get sendClipboardKept =>
       'O texto já digitado foi mantido; a área de transferência não foi usada.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'Os arquivos já selecionados foram mantidos; a área de transferência não foi usada.';
 
   @override
   String get sendTextShortened =>
@@ -1393,6 +1478,67 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get settingsBackgroundOpen => 'Configurações de bateria';
+
+  @override
+  String get receiveScanQr => 'Ler código QR';
+
+  @override
+  String get receiveScanQrHint =>
+      'Aponte a câmera para o código QR na tela do remetente.';
+
+  @override
+  String get receiveCameraDenied =>
+      'O acesso à câmera não foi permitido. Você ainda pode digitar ou colar o código.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'Nenhuma câmera está disponível neste dispositivo. Digite ou cole o código.';
+
+  @override
+  String get receiveWith => 'Receber com o TotalDrop';
+
+  @override
+  String get shareText => 'Compartilhar texto';
+
+  @override
+  String get openLink => 'Abrir link';
+
+  @override
+  String get openLinkTitle => 'Abrir este link?';
+
+  @override
+  String get openLinkBody => 'O endereço abaixo será aberto no navegador.';
+
+  @override
+  String get openLinkConfirm => 'Abrir';
+
+  @override
+  String get openLinkFailed =>
+      'Nenhum aplicativo neste dispositivo pôde abrir o link.';
+
+  @override
+  String get settingsShortcut => 'Atalho de teclado';
+
+  @override
+  String get settingsShortcutBody =>
+      'Abra o TotalDrop de qualquer lugar com o texto da área de transferência pronto para enviar. Nada é enviado até você criar um código.';
+
+  @override
+  String get settingsShortcutUnset => 'Não definido';
+
+  @override
+  String get settingsShortcutSet => 'Definir atalho';
+
+  @override
+  String get settingsShortcutChange => 'Alterar atalho';
+
+  @override
+  String get settingsShortcutManual =>
+      'Este ambiente não define atalhos de aplicativos por aqui. Associe uma tecla nas configurações do seu ambiente ou gerenciador de janelas a:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'Esta transferência excede o limite de tamanho do retransmissor hospedado. Desative o modo de privacidade para uma transferência direta ou use um retransmissor próprio.';
 }
 
 /// The translations for Portuguese, as used in Portugal (`pt_PT`).
@@ -1684,6 +1830,10 @@ class AppLocalizationsPtPt extends AppLocalizationsPt {
       'O endereço do servidor não é válido. Tem de começar por wss://.';
 
   @override
+  String get errorRateLimited =>
+      'Demasiadas tentativas seguidas; aguarde um momento e tente novamente.';
+
+  @override
   String get errorConnect =>
       'Não foi possível ligar ao outro dispositivo. Verifique se ambos os dispositivos estão online e tente novamente.';
 
@@ -1769,7 +1919,7 @@ class AppLocalizationsPtPt extends AppLocalizationsPt {
 
   @override
   String get settingsPrivacyBody =>
-      'O servidor de encontro, o servidor de retransmissão e o servidor STUN da Cloudflare veem o seu endereço IP, tal como o outro dispositivo quando há uma ligação direta (a não ser que o modo de privacidade esteja ativado). Nenhum deles vê nomes de ficheiros, conteúdos ou chaves, e os nossos servidores não guardam registos. Os ficheiros vão diretamente entre os dispositivos sempre que possível; caso contrário, passam pelo servidor de retransmissão. Em ambos os casos, têm encriptação ponto a ponto.';
+      'O servidor de encontro, o servidor de retransmissão e o servidor STUN da Cloudflare veem o seu endereço IP, tal como o outro dispositivo quando há uma ligação direta (a não ser que o modo de privacidade esteja ativado). Nenhum deles vê nomes de ficheiros, conteúdos ou chaves. Os nossos servidores não guardam registos próprios, mas a Cloudflare, que os opera, guarda uma amostra dos pedidos com endereços IP durante pelo menos 31 dias. Os ficheiros vão diretamente entre os dispositivos sempre que possível; caso contrário, passam pelo servidor de retransmissão. Em ambos os casos, têm encriptação ponto a ponto.';
 
   @override
   String get privacyMode => 'Ocultar o meu endereço do outro dispositivo';
@@ -1982,6 +2132,10 @@ class AppLocalizationsPtPt extends AppLocalizationsPt {
       'O TotalDrop já está aberto a partir do pacote .pkg, .deb ou .rpm, por isso essa janela foi trazida para a frente. Use um pacote de cada vez: feche essa janela para abrir este.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'Alguns itens não podem ser lidos a partir do Flatpak. Escolha-os em Adicionar ficheiros ou feche esta janela e tente novamente.';
+
+  @override
   String get sendText => 'Enviar texto';
 
   @override
@@ -2024,6 +2178,10 @@ class AppLocalizationsPtPt extends AppLocalizationsPt {
   @override
   String get sendClipboardKept =>
       'O texto já escrito foi mantido; a área de transferência não foi utilizada.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'Os ficheiros já selecionados foram mantidos; a área de transferência não foi utilizada.';
 
   @override
   String get sendTextShortened =>
@@ -2090,4 +2248,65 @@ class AppLocalizationsPtPt extends AppLocalizationsPt {
 
   @override
   String get settingsBackgroundOpen => 'Definições da bateria';
+
+  @override
+  String get receiveScanQr => 'Ler código QR';
+
+  @override
+  String get receiveScanQrHint =>
+      'Aponte a câmara para o código QR no ecrã do remetente.';
+
+  @override
+  String get receiveCameraDenied =>
+      'O acesso à câmara não foi permitido. Ainda pode escrever ou colar o código.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'Não existe câmara disponível neste dispositivo. Escreva ou cole o código.';
+
+  @override
+  String get receiveWith => 'Receber com o TotalDrop';
+
+  @override
+  String get shareText => 'Partilhar texto';
+
+  @override
+  String get openLink => 'Abrir ligação';
+
+  @override
+  String get openLinkTitle => 'Abrir esta ligação?';
+
+  @override
+  String get openLinkBody => 'O endereço abaixo será aberto no navegador.';
+
+  @override
+  String get openLinkConfirm => 'Abrir';
+
+  @override
+  String get openLinkFailed =>
+      'Nenhuma aplicação neste dispositivo conseguiu abrir a ligação.';
+
+  @override
+  String get settingsShortcut => 'Atalho de teclado';
+
+  @override
+  String get settingsShortcutBody =>
+      'Abra o TotalDrop a partir de qualquer lugar com o texto da área de transferência pronto a enviar. Nada é enviado até criar um código.';
+
+  @override
+  String get settingsShortcutUnset => 'Não definido';
+
+  @override
+  String get settingsShortcutSet => 'Definir atalho';
+
+  @override
+  String get settingsShortcutChange => 'Alterar atalho';
+
+  @override
+  String get settingsShortcutManual =>
+      'Este ambiente não define atalhos de aplicações a partir daqui. Associe uma tecla nas definições do ambiente de trabalho ou do gestor de janelas a:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'Esta transferência excede o limite de tamanho do retransmissor alojado. Desative o modo de privacidade para uma transferência direta ou utilize um retransmissor próprio.';
 }

@@ -275,6 +275,10 @@ class AppLocalizationsMs extends AppLocalizations {
       'Alamat pelayan tidak sah. Ia mesti bermula dengan wss://.';
 
   @override
+  String get errorRateLimited =>
+      'Terlalu kerap mencuba; tunggu sebentar dan cuba lagi.';
+
+  @override
   String get errorConnect =>
       'Tidak dapat menyambung ke peranti lain. Pastikan kedua-dua peranti dalam talian dan cuba lagi.';
 
@@ -358,7 +362,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'Pelayan pertemuan, pelayan geganti dan pelayan STUN Cloudflare melihat alamat IP anda, begitu juga peranti lain apabila anda bersambung secara terus (kecuali mod privasi dihidupkan). Tiada satu pun daripadanya melihat nama fail, kandungan atau kunci, dan pelayan kami tidak menyimpan log. Fail bergerak terus antara peranti apabila boleh, jika tidak melalui pelayan geganti; kedua-duanya tetap disulitkan hujung ke hujung.';
+      'Pelayan pertemuan, pelayan geganti dan pelayan STUN Cloudflare melihat alamat IP anda, begitu juga peranti lain apabila anda bersambung secara terus (kecuali mod privasi dihidupkan). Tiada satu pun daripadanya melihat nama fail, kandungan atau kunci. Pelayan kami tidak menyimpan log sendiri, tetapi Cloudflare, yang mengendalikannya, menyimpan sampel permintaan bersama alamat IP selama sekurang-kurangnya 31 hari. Fail bergerak terus antara peranti apabila boleh, jika tidak melalui pelayan geganti; kedua-duanya tetap disulitkan hujung ke hujung.';
 
   @override
   String get privacyMode => 'Sembunyikan alamat saya daripada peranti lain';
@@ -566,6 +570,10 @@ class AppLocalizationsMs extends AppLocalizations {
       'TotalDrop sudah dibuka daripada pakej .pkg, .deb atau .rpm, jadi tetingkap itu dibawa ke hadapan. Gunakan satu pakej pada satu masa: tutup tetingkap itu untuk membuka yang ini.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'Sesetengah item tidak dapat dibaca daripada Flatpak. Pilihnya melalui Tambah fail, atau tutup tetingkap ini dan cuba lagi.';
+
+  @override
   String get sendText => 'Hantar teks';
 
   @override
@@ -608,6 +616,10 @@ class AppLocalizationsMs extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'Teks yang sudah ditaip dikekalkan; papan keratan tidak digunakan.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'Fail yang sudah dipilih dikekalkan; papan keratan tidak digunakan.';
 
   @override
   String get sendTextShortened =>
@@ -672,4 +684,65 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'Tetapan bateri';
+
+  @override
+  String get receiveScanQr => 'Imbas kod QR';
+
+  @override
+  String get receiveScanQrHint =>
+      'Halakan kamera ke kod QR pada skrin penghantar.';
+
+  @override
+  String get receiveCameraDenied =>
+      'Akses kamera tidak dibenarkan. Anda masih boleh menaip atau menampal kod.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'Tiada kamera tersedia pada peranti ini. Taip atau tampal kod sebaliknya.';
+
+  @override
+  String get receiveWith => 'Terima dengan TotalDrop';
+
+  @override
+  String get shareText => 'Kongsi teks';
+
+  @override
+  String get openLink => 'Buka pautan';
+
+  @override
+  String get openLinkTitle => 'Buka pautan ini?';
+
+  @override
+  String get openLinkBody => 'Alamat di bawah akan dibuka dalam pelayar anda.';
+
+  @override
+  String get openLinkConfirm => 'Buka';
+
+  @override
+  String get openLinkFailed =>
+      'Tiada aplikasi pada peranti ini dapat membuka pautan tersebut.';
+
+  @override
+  String get settingsShortcut => 'Pintasan papan kekunci';
+
+  @override
+  String get settingsShortcutBody =>
+      'Buka TotalDrop dari mana-mana sahaja dengan teks papan keratan sedia untuk dihantar. Tiada apa-apa dihantar sehingga anda mencipta kod.';
+
+  @override
+  String get settingsShortcutUnset => 'Belum ditetapkan';
+
+  @override
+  String get settingsShortcutSet => 'Tetapkan pintasan';
+
+  @override
+  String get settingsShortcutChange => 'Tukar pintasan';
+
+  @override
+  String get settingsShortcutManual =>
+      'Desktop ini tidak menetapkan pintasan aplikasi dari sini. Ikat kekunci dalam tetapan desktop atau pengurus tetingkap anda kepada:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'Pemindahan ini melebihi had saiz geganti yang dihoskan. Matikan mod privasi untuk pemindahan terus, atau gunakan geganti hos sendiri.';
 }

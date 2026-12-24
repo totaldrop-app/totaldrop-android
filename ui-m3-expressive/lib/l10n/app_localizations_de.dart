@@ -288,6 +288,10 @@ class AppLocalizationsDe extends AppLocalizations {
       'Die Serveradresse ist ungültig. Sie muss mit wss:// beginnen.';
 
   @override
+  String get errorRateLimited =>
+      'Zu viele Versuche kurz hintereinander; warten Sie einen Moment und versuchen Sie es erneut.';
+
+  @override
   String get errorConnect =>
       'Keine Verbindung zum anderen Gerät möglich. Prüfen Sie, ob beide Geräte online sind, und versuchen Sie es erneut.';
 
@@ -374,7 +378,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'Der Vermittlungsserver, der Relay-Server und der STUN-Server von Cloudflare sehen Ihre IP-Adresse, bei einer direkten Verbindung auch das andere Gerät (außer im Privatsphäre-Modus). Keiner von ihnen sieht Dateinamen, Inhalte oder Schlüssel, und unsere Server speichern keine Protokolle. Dateien gehen nach Möglichkeit direkt zwischen den Geräten, sonst über den Relay-Server; in beiden Fällen sind sie Ende-zu-Ende-verschlüsselt.';
+      'Der Vermittlungsserver, der Relay-Server und der STUN-Server von Cloudflare sehen Ihre IP-Adresse, bei einer direkten Verbindung auch das andere Gerät (außer im Privatsphäre-Modus). Keiner von ihnen sieht Dateinamen, Inhalte oder Schlüssel. Unsere Server speichern selbst keine Protokolle, aber Cloudflare, das sie betreibt, speichert mindestens 31 Tage lang eine Stichprobe der Anfragen mit IP-Adressen. Dateien gehen nach Möglichkeit direkt zwischen den Geräten, sonst über den Relay-Server; in beiden Fällen sind sie Ende-zu-Ende-verschlüsselt.';
 
   @override
   String get privacyMode => 'Meine Adresse vor dem anderen Gerät verbergen';
@@ -583,6 +587,10 @@ class AppLocalizationsDe extends AppLocalizations {
       'TotalDrop ist bereits aus dem .pkg-, .deb- oder .rpm-Paket geöffnet, daher wurde das geöffnete Fenster nach vorn geholt. Verwenden Sie jeweils nur ein Paket: Beenden Sie das geöffnete Fenster, um dieses Paket zu öffnen.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'Einige Elemente können aus dem Flatpak nicht gelesen werden. Wählen Sie sie über Dateien hinzufügen aus, oder schließen Sie dieses Fenster und versuchen Sie es erneut.';
+
+  @override
   String get sendText => 'Text senden';
 
   @override
@@ -626,6 +634,10 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'Der bereits eingegebene Text bleibt erhalten; die Zwischenablage wurde nicht verwendet.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'Die bereits ausgewählten Dateien bleiben erhalten; die Zwischenablage wurde nicht verwendet.';
 
   @override
   String get sendTextShortened =>
@@ -691,4 +703,66 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'Akkueinstellungen';
+
+  @override
+  String get receiveScanQr => 'QR-Code scannen';
+
+  @override
+  String get receiveScanQrHint =>
+      'Richten Sie die Kamera auf den QR-Code auf dem Bildschirm des Senders.';
+
+  @override
+  String get receiveCameraDenied =>
+      'Der Kamerazugriff wurde nicht erlaubt. Sie können den Code weiterhin eingeben oder einfügen.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'Auf diesem Gerät ist keine Kamera verfügbar. Geben Sie den Code ein oder fügen Sie ihn ein.';
+
+  @override
+  String get receiveWith => 'Mit TotalDrop empfangen';
+
+  @override
+  String get shareText => 'Text teilen';
+
+  @override
+  String get openLink => 'Link öffnen';
+
+  @override
+  String get openLinkTitle => 'Diesen Link öffnen?';
+
+  @override
+  String get openLinkBody =>
+      'Die Adresse unten wird in Ihrem Browser geöffnet.';
+
+  @override
+  String get openLinkConfirm => 'Öffnen';
+
+  @override
+  String get openLinkFailed =>
+      'Keine App auf diesem Gerät konnte den Link öffnen.';
+
+  @override
+  String get settingsShortcut => 'Tastenkürzel';
+
+  @override
+  String get settingsShortcutBody =>
+      'TotalDrop von überall mit dem Text aus der Zwischenablage versandbereit öffnen. Nichts wird gesendet, bevor Sie einen Code erstellen.';
+
+  @override
+  String get settingsShortcutUnset => 'Nicht festgelegt';
+
+  @override
+  String get settingsShortcutSet => 'Tastenkürzel festlegen';
+
+  @override
+  String get settingsShortcutChange => 'Tastenkürzel ändern';
+
+  @override
+  String get settingsShortcutManual =>
+      'Diese Arbeitsumgebung richtet App-Tastenkürzel nicht von hier aus ein. Weisen Sie in den Einstellungen Ihrer Arbeitsumgebung oder Ihres Fenstermanagers diesem Befehl eine Taste zu:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'Diese Übertragung überschreitet das Größenlimit des gehosteten Relays. Deaktiviere den Datenschutzmodus für eine direkte Übertragung oder verwende ein selbst gehostetes Relay.';
 }

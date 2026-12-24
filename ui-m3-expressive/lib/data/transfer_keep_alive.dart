@@ -22,7 +22,15 @@ abstract class TransferKeepAlive {
   ///
   /// One transfer at a time: the send and receive screens never run
   /// together, so one instance serves both.
-  Future<void> begin(TransferDirection direction, void Function() onStop);
+  Future<void> begin(
+    TransferDirection direction,
+    void Function() onStop, {
+    int? bytes,
+  });
+
+  /// Update the estimated network byte count of the running background job
+  /// in place once the size is known, without re-scheduling it (#593).
+  Future<void> update(TransferDirection direction, {required int bytes});
 
   /// The transfer ended, for whatever reason.
   Future<void> end();
@@ -33,7 +41,14 @@ class NoKeepAlive implements TransferKeepAlive {
   const NoKeepAlive();
 
   @override
-  Future<void> begin(TransferDirection direction, void Function() onStop) =>
+  Future<void> begin(
+    TransferDirection direction,
+    void Function() onStop, {
+    int? bytes,
+  }) => Future.value();
+
+  @override
+  Future<void> update(TransferDirection direction, {required int bytes}) =>
       Future.value();
 
   @override
@@ -57,10 +72,15 @@ class AndroidTransferKeepAlive implements TransferKeepAlive {
   @override
   Future<void> begin(
     TransferDirection direction,
-    void Function() onStop,
-  ) async {
+    void Function() onStop, {
+    int? bytes,
+  }) async {
     _onStop = onStop;
     final l = _strings();
+    final bytesKey = switch (direction) {
+      TransferDirection.sending => 'uploadBytes',
+      TransferDirection.receiving => 'downloadBytes',
+    };
     try {
       await _channel.invokeMethod<bool>('begin', {
         'channel': l.transferNoticeChannel,
@@ -70,9 +90,24 @@ class AndroidTransferKeepAlive implements TransferKeepAlive {
         },
         'text': l.transferNoticeBody,
         'stop': l.stop,
+        if (bytes != null && bytes >= 0) bytesKey: bytes,
       });
     } on PlatformException {
       // The transfer still runs while the app is visible.
+    }
+  }
+
+  @override
+  Future<void> update(TransferDirection direction, {required int bytes}) async {
+    if (bytes < 0) return;
+    final bytesKey = switch (direction) {
+      TransferDirection.sending => 'uploadBytes',
+      TransferDirection.receiving => 'downloadBytes',
+    };
+    try {
+      await _channel.invokeMethod<bool>('update', {bytesKey: bytes});
+    } on PlatformException {
+      // The running job stays active with its previous estimate.
     }
   }
 

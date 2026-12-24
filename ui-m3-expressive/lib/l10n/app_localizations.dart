@@ -572,6 +572,12 @@ abstract class AppLocalizations {
   /// **'The server address is not valid. It must start with wss://.'**
   String get errorBadServer;
 
+  /// The rendezvous server refused because this address sent too many requests. Same text as cliErrRateLimited
+  ///
+  /// In en, this message translates to:
+  /// **'Trying too often; wait a moment and try again.'**
+  String get errorRateLimited;
+
   /// No description provided for @errorConnect.
   ///
   /// In en, this message translates to:
@@ -713,7 +719,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsPrivacyBody.
   ///
   /// In en, this message translates to:
-  /// **'The rendezvous server, the relay and Cloudflare\'s STUN server see your IP address, and so does the other device when you connect directly (unless privacy mode is on). None of them sees file names, contents or keys, and our servers keep no logs. Files go directly between the devices when they can, otherwise through the relay; they are encrypted end to end either way.'**
+  /// **'The rendezvous server, the relay and Cloudflare\'s STUN server see your IP address, and so does the other device when you connect directly (unless privacy mode is on). None of them sees file names, contents or keys. Our servers keep no logs of their own, but Cloudflare, which runs them, keeps a sample of requests with IP addresses for at least 31 days. Files go directly between the devices when they can, otherwise through the relay; they are encrypted end to end either way.'**
   String get settingsPrivacyBody;
 
   /// No description provided for @privacyMode.
@@ -872,7 +878,7 @@ abstract class AppLocalizations {
   /// **'Suggestions'**
   String get codeSuggestions;
 
-  /// Transfer progress; use your language's percent style
+  /// Unused since #483 and #491; apps format percents from the region
   ///
   /// In en, this message translates to:
   /// **'{percent}%'**
@@ -1034,6 +1040,12 @@ abstract class AppLocalizations {
   /// **'TotalDrop is already open from the .pkg, .deb or .rpm package, so that window was brought forward. Use one package at a time: quit that window to open this one.'**
   String get otherPackageSystem;
 
+  /// Linux: shown on the Send screen when another launch hands over a path on the computer that the Flatpak window cannot read (#357). Add files is the sendAddFiles button on the same screen, which opens the file chooser; keep Flatpak as it is
+  ///
+  /// In en, this message translates to:
+  /// **'Some items cannot be read from the Flatpak. Choose them with Add files, or close this window and try again.'**
+  String get sendFlatpakUnreadable;
+
   /// Send screen: button and screen title for sending a piece of text instead of files
   ///
   /// In en, this message translates to:
@@ -1111,6 +1123,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'The text already typed is kept; the clipboard was not used.'**
   String get sendClipboardKept;
+
+  /// Send screen: Send clipboard was chosen while files were already selected, so the clipboard was not pasted
+  ///
+  /// In en, this message translates to:
+  /// **'The files already selected are kept; the clipboard was not used.'**
+  String get sendClipboardFilesKept;
 
   /// Send screen: a very long pasted text is shown only in part; the whole text is still sent
   ///
@@ -1219,6 +1237,114 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Battery settings'**
   String get settingsBackgroundOpen;
+
+  /// Receive screen button and camera screen heading for scanning the transfer QR code (#29)
+  ///
+  /// In en, this message translates to:
+  /// **'Scan QR code'**
+  String get receiveScanQr;
+
+  /// Instruction shown on the camera QR scanner screen (#29)
+  ///
+  /// In en, this message translates to:
+  /// **'Point the camera at the QR code on the sender\'s screen.'**
+  String get receiveScanQrHint;
+
+  /// Shown on the Receive screen when camera permission is denied (#29)
+  ///
+  /// In en, this message translates to:
+  /// **'Camera access was not allowed. You can still type or paste the code.'**
+  String get receiveCameraDenied;
+
+  /// Shown on the Receive screen when the device has no usable camera (#29)
+  ///
+  /// In en, this message translates to:
+  /// **'No camera is available on this device. Type or paste the code instead.'**
+  String get receiveCameraUnavailable;
+
+  /// Android Quick Settings tile that opens the Receive screen directly (#53)
+  ///
+  /// In en, this message translates to:
+  /// **'Receive with TotalDrop'**
+  String get receiveWith;
+
+  /// Receive result: button that shares the received text through the system share sheet (#53)
+  ///
+  /// In en, this message translates to:
+  /// **'Share text'**
+  String get shareText;
+
+  /// Receive result: button shown when the received text is a single web link (#53)
+  ///
+  /// In en, this message translates to:
+  /// **'Open link'**
+  String get openLink;
+
+  /// Confirmation dialog heading shown with the full URL before opening a received link (#53)
+  ///
+  /// In en, this message translates to:
+  /// **'Open this link?'**
+  String get openLinkTitle;
+
+  /// Confirmation dialog explanation above the full URL before opening a received link (#53)
+  ///
+  /// In en, this message translates to:
+  /// **'This opens the address below in your browser.'**
+  String get openLinkBody;
+
+  /// Confirmation dialog button that opens the shown URL in the browser (#53)
+  ///
+  /// In en, this message translates to:
+  /// **'Open'**
+  String get openLinkConfirm;
+
+  /// Shown when no browser or app handles opening the received web link (#53)
+  ///
+  /// In en, this message translates to:
+  /// **'No app on this device could open the link.'**
+  String get openLinkFailed;
+
+  /// Linux Settings: heading of the section for the desktop-wide Send clipboard keyboard shortcut (#54)
+  ///
+  /// In en, this message translates to:
+  /// **'Keyboard shortcut'**
+  String get settingsShortcut;
+
+  /// Linux Settings: explains what the Send clipboard keyboard shortcut does and that nothing is sent automatically (#54)
+  ///
+  /// In en, this message translates to:
+  /// **'Open TotalDrop from anywhere with the clipboard\'s text ready to send. Nothing is sent until you create a code.'**
+  String get settingsShortcutBody;
+
+  /// Linux Settings: shown next to Send clipboard when no key combination is assigned yet (#54)
+  ///
+  /// In en, this message translates to:
+  /// **'Not set'**
+  String get settingsShortcutUnset;
+
+  /// Linux Settings: button that opens the desktop's shortcut dialog to assign a key combination (#54)
+  ///
+  /// In en, this message translates to:
+  /// **'Set shortcut'**
+  String get settingsShortcutSet;
+
+  /// Linux Settings: button that opens the desktop's shortcut dialog when a key combination is already assigned (#54)
+  ///
+  /// In en, this message translates to:
+  /// **'Change shortcut'**
+  String get settingsShortcutChange;
+
+  /// Linux Settings: shown above the command to bind by hand when the desktop has no GlobalShortcuts portal (#54)
+  ///
+  /// In en, this message translates to:
+  /// **'This desktop does not set app shortcuts from here. Bind a key in your desktop or window manager settings to:'**
+  String get settingsShortcutManual;
+
+  /// Error shown when a transfer requires the hosted relay (e.g. privacy mode or no direct path) and exceeds the hosted relay size limit (ADR 0027)
+  ///
+  /// In en, this message translates to:
+  /// **'This transfer is larger than the hosted relay limit. Turn off privacy mode for a direct transfer, or use a self-hosted relay.'**
+  String get errorRelayLimitExceeded;
 }
 
 class _AppLocalizationsDelegate

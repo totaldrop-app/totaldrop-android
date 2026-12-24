@@ -276,6 +276,10 @@ class AppLocalizationsHu extends AppLocalizations {
       'A szervercím érvénytelen. wss:// előtaggal kell kezdődnie.';
 
   @override
+  String get errorRateLimited =>
+      'Túl sűrű próbálkozás; várj egy kicsit, majd próbáld újra.';
+
+  @override
   String get errorConnect =>
       'Nem sikerült kapcsolódni a másik eszközhöz. Ellenőrizd, hogy mindkét eszköz online van-e, és próbáld újra.';
 
@@ -359,7 +363,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'A találkozási szerver, a továbbító szerver és a Cloudflare STUN-szervere látja az IP-címedet, és közvetlen kapcsolatnál a másik eszköz is (hacsak nincs bekapcsolva az adatvédelmi mód). Egyikük sem látja a fájlneveket, a tartalmat vagy a kulcsokat, és a szervereink nem naplóznak. A fájlok, ha lehet, közvetlenül mennek az eszközök között, ha nem, a továbbító szerveren át; végpontok közötti titkosítással mindkét esetben.';
+      'A találkozási szerver, a továbbító szerver és a Cloudflare STUN-szervere látja az IP-címedet, és közvetlen kapcsolatnál a másik eszköz is (hacsak nincs bekapcsolva az adatvédelmi mód). Egyikük sem látja a fájlneveket, a tartalmat vagy a kulcsokat. A szervereink maguk nem naplóznak, de az őket üzemeltető Cloudflare legalább 31 napig megőrzi a kérések egy mintáját az IP-címekkel együtt. A fájlok, ha lehet, közvetlenül mennek az eszközök között, ha nem, a továbbító szerveren át; végpontok közötti titkosítással mindkét esetben.';
 
   @override
   String get privacyMode => 'Címem elrejtése a másik eszköz elől';
@@ -566,6 +570,10 @@ class AppLocalizationsHu extends AppLocalizations {
       'A TotalDrop már nyitva van a .pkg, .deb vagy .rpm csomagból, ezért az az ablak került előtérbe. Egyszerre csak egy csomagot használjon: ennek megnyitásához lépjen ki abból az ablakból.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'Néhány elem nem olvasható be a Flatpakból. Válassza ki őket a Fájlok hozzáadása gombbal, vagy zárja be ezt az ablakot, és próbálja újra.';
+
+  @override
   String get sendText => 'Szöveg küldése';
 
   @override
@@ -609,6 +617,10 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'A már beírt szöveg megmaradt, a vágólap nem lett felhasználva.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'A már kiválasztott fájlok megmaradtak, a vágólap nem lett felhasználva.';
 
   @override
   String get sendTextShortened =>
@@ -674,4 +686,65 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'Akkumulátorbeállítások';
+
+  @override
+  String get receiveScanQr => 'QR-kód beolvasása';
+
+  @override
+  String get receiveScanQrHint =>
+      'Irányítsa a kamerát a küldő képernyőjén látható QR-kódra.';
+
+  @override
+  String get receiveCameraDenied =>
+      'A kamerához való hozzáférés nem lett engedélyezve. A kódot továbbra is beírhatja vagy beillesztheti.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'Ezen az eszközön nem érhető el kamera. Írja be vagy illessze be a kódot.';
+
+  @override
+  String get receiveWith => 'Fogadás a TotalDroppal';
+
+  @override
+  String get shareText => 'Szöveg megosztása';
+
+  @override
+  String get openLink => 'Hivatkozás megnyitása';
+
+  @override
+  String get openLinkTitle => 'Megnyitja ezt a hivatkozást?';
+
+  @override
+  String get openLinkBody => 'Az alábbi cím a böngészőben nyílik meg.';
+
+  @override
+  String get openLinkConfirm => 'Megnyitás';
+
+  @override
+  String get openLinkFailed =>
+      'Egyetlen alkalmazás sem tudta megnyitni a hivatkozást ezen az eszközön.';
+
+  @override
+  String get settingsShortcut => 'Gyorsbillentyű';
+
+  @override
+  String get settingsShortcutBody =>
+      'Nyissa meg bárhonnan a TotalDropot a vágólap küldésre kész szövegével. Semmi sem indul el, amíg kódot nem hoz létre.';
+
+  @override
+  String get settingsShortcutUnset => 'Nincs megadva';
+
+  @override
+  String get settingsShortcutSet => 'Gyorsbillentyű megadása';
+
+  @override
+  String get settingsShortcutChange => 'Gyorsbillentyű módosítása';
+
+  @override
+  String get settingsShortcutManual =>
+      'Ez az asztali környezet nem állít be innen alkalmazás-gyorsbillentyűket. Rendeljen billentyűt az asztali környezet vagy az ablakkezelő beállításaiban ehhez:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'Ez az átvitel meghaladja a hosztolt továbbító méretkorlátját. Közvetlen átvitelhez kapcsold ki az adatvédelmi módot, vagy használj saját továbbítót.';
 }

@@ -295,6 +295,10 @@ class AppLocalizationsPl extends AppLocalizations {
       'Adres serwera jest nieprawidłowy. Musi zaczynać się od wss://.';
 
   @override
+  String get errorRateLimited =>
+      'Zbyt wiele prób w krótkim czasie; odczekaj chwilę i spróbuj ponownie.';
+
+  @override
   String get errorConnect =>
       'Nie można połączyć się z drugim urządzeniem. Sprawdź, czy oba urządzenia są online, i spróbuj ponownie.';
 
@@ -379,7 +383,7 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'Serwer spotkań, serwer pośredniczący i serwer STUN Cloudflare widzą twój adres IP, podobnie jak drugie urządzenie przy połączeniu bezpośrednim (chyba że włączony jest tryb prywatności). Żaden z nich nie widzi nazw plików, ich zawartości ani kluczy, a nasze serwery nie prowadzą logów. Pliki trafiają bezpośrednio między urządzeniami, gdy to możliwe, a w przeciwnym razie przez serwer pośredniczący; w obu przypadkach są szyfrowane end-to-end.';
+      'Serwer spotkań, serwer pośredniczący i serwer STUN Cloudflare widzą twój adres IP, podobnie jak drugie urządzenie przy połączeniu bezpośrednim (chyba że włączony jest tryb prywatności). Żaden z nich nie widzi nazw plików, ich zawartości ani kluczy. Nasze serwery same nie prowadzą logów, ale obsługujący je Cloudflare przechowuje próbkę żądań z adresami IP przez co najmniej 31 dni. Pliki trafiają bezpośrednio między urządzeniami, gdy to możliwe, a w przeciwnym razie przez serwer pośredniczący; w obu przypadkach są szyfrowane end-to-end.';
 
   @override
   String get privacyMode => 'Ukryj mój adres przed drugim urządzeniem';
@@ -591,6 +595,10 @@ class AppLocalizationsPl extends AppLocalizations {
       'TotalDrop jest już otwarty z pakietu .pkg, .deb lub .rpm, więc przywołano to okno. Używaj jednocześnie tylko jednego pakietu: zamknij tamto okno, aby otworzyć ten.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'Nie można odczytać niektórych elementów z Flatpaka. Wybierz je przyciskiem Dodaj pliki albo zamknij to okno i spróbuj ponownie.';
+
+  @override
   String get sendText => 'Wyślij tekst';
 
   @override
@@ -634,6 +642,10 @@ class AppLocalizationsPl extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'Wpisany tekst został zachowany, schowek nie został użyty.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'Wybrane pliki zostały zachowane, schowek nie został użyty.';
 
   @override
   String get sendTextShortened =>
@@ -699,4 +711,65 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'Ustawienia baterii';
+
+  @override
+  String get receiveScanQr => 'Zeskanuj kod QR';
+
+  @override
+  String get receiveScanQrHint =>
+      'Skieruj aparat na kod QR na ekranie nadawcy.';
+
+  @override
+  String get receiveCameraDenied =>
+      'Nie przyznano dostępu do aparatu. Nadal możesz wpisać lub wkleić kod.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'Na tym urządzeniu nie ma dostępnego aparatu. Zamiast tego wpisz lub wklej kod.';
+
+  @override
+  String get receiveWith => 'Odbierz przez TotalDrop';
+
+  @override
+  String get shareText => 'Udostępnij tekst';
+
+  @override
+  String get openLink => 'Otwórz link';
+
+  @override
+  String get openLinkTitle => 'Otworzyć ten link?';
+
+  @override
+  String get openLinkBody => 'Poniższy adres zostanie otwarty w przeglądarce.';
+
+  @override
+  String get openLinkConfirm => 'Otwórz';
+
+  @override
+  String get openLinkFailed =>
+      'Żadna aplikacja na tym urządzeniu nie mogła otworzyć linku.';
+
+  @override
+  String get settingsShortcut => 'Skrót klawiszowy';
+
+  @override
+  String get settingsShortcutBody =>
+      'Otwórz TotalDrop z dowolnego miejsca z tekstem ze schowka gotowym do wysłania. Nic nie zostanie wysłane, dopóki nie utworzysz kodu.';
+
+  @override
+  String get settingsShortcutUnset => 'Nie ustawiono';
+
+  @override
+  String get settingsShortcutSet => 'Ustaw skrót';
+
+  @override
+  String get settingsShortcutChange => 'Zmień skrót';
+
+  @override
+  String get settingsShortcutManual =>
+      'To środowisko nie ustawia tutaj skrótów aplikacji. Przypisz klawisz w ustawieniach środowiska lub menedżera okien do polecenia:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'Ten transfer przekracza limit rozmiaru hostowanego przekaźnika. Wyłącz tryb prywatności, aby przesyłać bezpośrednio, lub użyj własnego przekaźnika.';
 }

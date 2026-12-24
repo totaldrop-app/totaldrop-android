@@ -287,6 +287,10 @@ class AppLocalizationsDa extends AppLocalizations {
       'Serveradressen er ikke gyldig. Den skal starte med wss://.';
 
   @override
+  String get errorRateLimited =>
+      'For mange forsøg på kort tid; vent et øjeblik, og prøv igen.';
+
+  @override
   String get errorConnect =>
       'Kunne ikke oprette forbindelse til den anden enhed. Tjek, at begge enheder er online, og prøv igen.';
 
@@ -371,7 +375,7 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'Mødeserveren, relæserveren og Cloudflares STUN-server ser din IP-adresse, og det gør den anden enhed også, når I forbinder direkte (medmindre privatlivstilstand er slået til). Ingen af dem ser filnavne, indhold eller nøgler, og vores servere gemmer ingen logs. Filerne går direkte mellem enhederne, når det er muligt, ellers gennem relæserveren; de er end-to-end-krypterede i begge tilfælde.';
+      'Mødeserveren, relæserveren og Cloudflares STUN-server ser din IP-adresse, og det gør den anden enhed også, når I forbinder direkte (medmindre privatlivstilstand er slået til). Ingen af dem ser filnavne, indhold eller nøgler. Vores servere gemmer ingen logs selv, men Cloudflare, som driver dem, gemmer et udsnit af anmodningerne med IP-adresser i mindst 31 dage. Filerne går direkte mellem enhederne, når det er muligt, ellers gennem relæserveren; de er end-to-end-krypterede i begge tilfælde.';
 
   @override
   String get privacyMode => 'Skjul min adresse for den anden enhed';
@@ -576,6 +580,10 @@ class AppLocalizationsDa extends AppLocalizations {
       'TotalDrop er allerede åben fra .pkg-, .deb- eller .rpm-pakken, så det vindue blev bragt frem. Brug én pakke ad gangen: luk det vindue for at åbne denne.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'Nogle elementer kan ikke læses fra Flatpak. Vælg dem med Tilføj filer, eller luk dette vindue og prøv igen.';
+
+  @override
   String get sendText => 'Send tekst';
 
   @override
@@ -618,6 +626,10 @@ class AppLocalizationsDa extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'Den skrevne tekst er bevaret; udklipsholderen blev ikke brugt.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'De allerede valgte filer er bevaret; udklipsholderen blev ikke brugt.';
 
   @override
   String get sendTextShortened =>
@@ -682,4 +694,64 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'Batteriindstillinger';
+
+  @override
+  String get receiveScanQr => 'Scan QR-kode';
+
+  @override
+  String get receiveScanQrHint =>
+      'Ret kameraet mod QR-koden på afsenderens skærm.';
+
+  @override
+  String get receiveCameraDenied =>
+      'Kameraadgang blev ikke tilladt. Du kan stadig skrive eller indsætte koden.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'Der er intet kamera tilgængeligt på denne enhed. Skriv eller indsæt koden i stedet.';
+
+  @override
+  String get receiveWith => 'Modtag med TotalDrop';
+
+  @override
+  String get shareText => 'Del tekst';
+
+  @override
+  String get openLink => 'Åbn link';
+
+  @override
+  String get openLinkTitle => 'Åbn dette link?';
+
+  @override
+  String get openLinkBody => 'Adressen nedenfor åbnes i din browser.';
+
+  @override
+  String get openLinkConfirm => 'Åbn';
+
+  @override
+  String get openLinkFailed => 'Ingen app på denne enhed kunne åbne linket.';
+
+  @override
+  String get settingsShortcut => 'Tastaturgenvej';
+
+  @override
+  String get settingsShortcutBody =>
+      'Åbn TotalDrop hvor som helst med teksten fra udklipsholderen klar til at blive sendt. Intet sendes, før du opretter en kode.';
+
+  @override
+  String get settingsShortcutUnset => 'Ikke angivet';
+
+  @override
+  String get settingsShortcutSet => 'Angiv genvej';
+
+  @override
+  String get settingsShortcutChange => 'Skift genvej';
+
+  @override
+  String get settingsShortcutManual =>
+      'Dette skrivebord indstiller ikke appgenveje herfra. Knyt en tast i indstillingerne for dit skrivebord eller din vindueshåndtering til:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'Denne overførsel overstiger størrelsesgrænsen for den hostede relæserver. Slå privatlivstilstand fra for en direkte overførsel, eller brug en selvhostet relæserver.';
 }

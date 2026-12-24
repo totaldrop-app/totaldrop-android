@@ -25,13 +25,23 @@ class WatchedKeepAlive extends ChangeNotifier implements TransferKeepAlive {
   }
 
   @override
-  Future<void> begin(TransferDirection direction, void Function() onStop) {
+  Future<void> begin(
+    TransferDirection direction,
+    void Function() onStop, {
+    int? bytes,
+  }) {
     _set(true);
-    return _inner.begin(direction, () {
+    void stop() {
       _set(false);
       onStop();
-    });
+    }
+
+    return _inner.begin(direction, stop, bytes: bytes);
   }
+
+  @override
+  Future<void> update(TransferDirection direction, {required int bytes}) =>
+      _inner.update(direction, bytes: bytes);
 
   @override
   Future<void> end() {
@@ -90,9 +100,14 @@ class _FirstRunGateState extends State<FirstRunGate> {
   @override
   void initState() {
     super.initState();
-    widget.prompts.showAtStart().then((show) {
-      if (mounted) setState(() => _setup = show);
-    });
+    widget.prompts.showAtStart().then(
+      (show) {
+        if (mounted) setState(() => _setup = show);
+      },
+      onError: (Object _) {
+        if (mounted) setState(() => _setup = false);
+      },
+    );
   }
 
   @override
@@ -103,7 +118,13 @@ class _FirstRunGateState extends State<FirstRunGate> {
       access: widget.prompts.access,
       firstRun: true,
       onDone: ({required skipped}) async {
-        await widget.prompts.settings.setBackgroundSetupSeen(skipped: skipped);
+        try {
+          await widget.prompts.settings.setBackgroundSetupSeen(
+            skipped: skipped,
+          );
+        } catch (_) {
+          // Storage error must not trap the person on the first-run screen.
+        }
         if (mounted) setState(() => _setup = false);
       },
     ),
@@ -198,6 +219,8 @@ class _BackgroundReminderState extends State<BackgroundReminder>
           ),
         ),
       );
+    } catch (_) {
+      // Best-effort reminder: never surface an uncaught background error.
     } finally {
       _busy = false;
     }

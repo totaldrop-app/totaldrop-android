@@ -14,6 +14,7 @@ import '../../data/launch_source.dart';
 import '../../data/transfer_keep_alive.dart';
 import '../../data/transfer_repository.dart';
 import '../../src/rust/api/transfer.dart';
+import '../core/l10n.dart';
 
 export '../../data/file_source.dart' show PickedFile;
 
@@ -108,6 +109,10 @@ class SendViewModel extends ChangeNotifier {
   // Bumped by every start and reset, so a call that returns after the
   // person moved on changes nothing.
   int _generation = 0;
+
+  /// Monotonic token for the current session, so post-await UI confirmations
+  /// only act on the session that opened them (#757).
+  int get sessionId => _generation;
   // Bumped by every reset only: a pick that returns after one belongs to
   // no selection.
   int _resets = 0;
@@ -115,6 +120,11 @@ class SendViewModel extends ChangeNotifier {
   final List<PickedFile> _files = [];
   List<PickedFile> get files => List.unmodifiable(_files);
   int get totalSize => _files.fold(0, (a, f) => a + f.size);
+
+  /// Total size of the chosen files for UIDT scheduling, or `null` when any
+  /// chosen file's size could not be read (#593).
+  int? get estimatedBytes =>
+      _files.every((f) => f.sizeKnown) ? totalSize : null;
 
   bool strong = false;
 
@@ -229,7 +239,7 @@ class SendViewModel extends ChangeNotifier {
   Future<void> addFiles() async {
     // One picker at a time: the plugin refuses a second one anyway. Not
     // while a share copies either.
-    if (_picking || sharing) return;
+    if (_disposed || _picking || sharing) return;
     _picking = true;
     final resets = _resets;
     if (addFailed) {
@@ -239,7 +249,7 @@ class SendViewModel extends ChangeNotifier {
     try {
       final picked = await _source.pick(
         onCopying: (c) {
-          if (copying == c) return;
+          if (_disposed || copying == c) return;
           copying = c;
           notifyListeners();
         },
@@ -267,15 +277,25 @@ class SendViewModel extends ChangeNotifier {
     } finally {
       // The plugin says the copy ended just before it returns, but only
       // while someone listens; end it here too.
-      _picking = false;
-      copying = false;
-      notifyListeners();
+      if (!_disposed) {
+        _picking = false;
+        copying = false;
+        notifyListeners();
+      }
     }
   }
 
   @visibleForTesting
-  void addFakeFileForTest(String name) =>
-      _files.add(PickedFile(name: name, path: '/tmp/$name', size: 1));
+  void addFakeFileForTest(String name, {int size = 1, bool sizeKnown = true}) {
+    _files.add(
+      PickedFile(
+        name: name,
+        path: '/tmp/$name',
+        size: size,
+        sizeKnown: sizeKnown,
+      ),
+    );
+  }
 
   void remove(PickedFile f) {
     _files.remove(f);
@@ -306,6 +326,7 @@ class SendViewModel extends ChangeNotifier {
       _text = '';
       _textBytes = null;
     }
+    clearShownTextCache();
     notifyListeners();
   }
 
@@ -321,12 +342,14 @@ class SendViewModel extends ChangeNotifier {
   /// Send clipboard: the clipboard's text, into an empty box. A text
   /// already typed is kept, and the screen says so.
   Future<void> pasteClipboard() async {
-    if (busy) return;
+    if (_disposed || busy) return;
     if (stage != SendStage.picking) reset();
     // As with a shared text: the text is what the person chose last.
     cancelShares();
     textMode = true;
     textNotice = TextNotice.none;
+    final generation = _generation;
+    final resets = _resets;
     notifyListeners();
     String? clip;
     try {
@@ -334,7 +357,8 @@ class SendViewModel extends ChangeNotifier {
     } on PlatformException catch (e) {
       debugPrint('clipboard: $e');
     }
-    if (busy || !textMode) return;
+    if (_disposed || generation != _generation) return;
+    if (resets != _resets || busy || !textMode) return;
     if (_text.isNotEmpty) {
       textNotice = TextNotice.clipboardKept;
     } else if (clip == null || clip.isEmpty) {
@@ -377,7 +401,7 @@ class SendViewModel extends ChangeNotifier {
     final generation = ++_generation;
     final stopper = _repo.newStopper();
     _stopper = stopper;
-    _keepGoing();
+    _keepGoing(bytes: sendText ? textBytes : estimatedBytes);
     notifyListeners();
     final SendSession session;
     try {
@@ -399,9 +423,12 @@ class SendViewModel extends ChangeNotifier {
       }
       return;
     }
-    if (generation != _generation) {
+    if (generation != _generation || _stopper != stopper) {
       // Prepared just before a stop: release the code now, not at GC.
       session.dispose();
+      if (generation == _generation && stage == SendStage.preparing) {
+        stopToSelection();
+      }
       return;
     }
     code = session.code;
@@ -413,6 +440,7 @@ class SendViewModel extends ChangeNotifier {
         .listen(
           _onEvent,
           onError: (Object e) {
+            if (generation != _generation) return;
             _fail(
               e is TransferError
                   ? e
@@ -421,6 +449,16 @@ class SendViewModel extends ChangeNotifier {
                       detail: '$e',
                       cause: '',
                     ),
+            );
+          },
+          onDone: () {
+            if (generation != _generation || !busy) return;
+            _fail(
+              const TransferError(
+                kind: ErrorKind.other,
+                detail: 'transfer stream closed unexpectedly',
+                cause: '',
+              ),
             );
           },
         );
@@ -478,9 +516,26 @@ class SendViewModel extends ChangeNotifier {
 
   /// Keep the send going while the person shares the code in another app
   /// (#194). The notification's Stop stops it.
-  void _keepGoing() {
+  void _keepGoing({int? bytes}) {
     _keptAlive = true;
-    unawaited(_keeper.begin(TransferDirection.sending, cancel));
+    unawaited(
+      _keeper.begin(
+        TransferDirection.sending,
+        _stoppedFromNotice,
+        bytes: bytes,
+      ),
+    );
+  }
+
+  /// Stop on the notification. While preparing, return to selection so a
+  /// late prepareSend() cannot flash a dead code; once waiting or moving,
+  /// stop the core transfer as usual.
+  void _stoppedFromNotice() {
+    if (stage == SendStage.preparing) {
+      stopToSelection();
+    } else {
+      cancel();
+    }
   }
 
   void _release() {
@@ -496,6 +551,25 @@ class SendViewModel extends ChangeNotifier {
     if (s != null) _repo.stop(s);
   }
 
+  /// Stop the active send and return to choosing, keeping the files or
+  /// text already selected so they do not have to be chosen again (#591).
+  void stopToSelection() {
+    if (!busy) return;
+    cancel();
+    _generation++;
+    _sub?.cancel();
+    _sub = null;
+    _release();
+    stage = SendStage.picking;
+    code = null;
+    words = const [];
+    done = 0;
+    total = 0;
+    summary = null;
+    error = null;
+    notifyListeners();
+  }
+
   /// Back to an empty selection.
   void reset() {
     cancel();
@@ -508,6 +582,7 @@ class SendViewModel extends ChangeNotifier {
     textMode = false;
     _text = '';
     _textBytes = null;
+    clearShownTextCache();
     textNotice = TextNotice.none;
     addFailed = false;
     // The picker keeps copies of picked files in the app cache, and shares
@@ -526,11 +601,17 @@ class SendViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool _disposed = false;
+
   @override
   void dispose() {
+    _disposed = true;
     cancel();
+    _generation++;
+    _resets++;
     _sub?.cancel();
     _release();
+    clearShownTextCache();
     super.dispose();
   }
 }
