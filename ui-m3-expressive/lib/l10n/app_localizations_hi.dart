@@ -287,6 +287,10 @@ class AppLocalizationsHi extends AppLocalizations {
       'सर्वर का पता मान्य नहीं है। यह wss:// से शुरू होना चाहिए।';
 
   @override
+  String get errorRateLimited =>
+      'बहुत जल्दी-जल्दी प्रयास किए जा रहे हैं; थोड़ा रुकें और फिर कोशिश करें।';
+
+  @override
   String get errorConnect =>
       'दूसरे डिवाइस से कनेक्ट नहीं हो सका। जाँचें कि दोनों डिवाइस ऑनलाइन हैं और फिर से कोशिश करें।';
 
@@ -370,7 +374,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'संपर्क सर्वर, रिले सर्वर और Cloudflare का STUN सर्वर आपका IP पता देखते हैं, और सीधे कनेक्ट होने पर दूसरा डिवाइस भी देखता है (जब तक निजता मोड चालू न हो)। इनमें से कोई भी फ़ाइलों के नाम, सामग्री या कुंजियाँ नहीं देखता, और हमारे सर्वर कोई लॉग नहीं रखते। जब संभव हो, फ़ाइलें सीधे डिवाइस के बीच जाती हैं, नहीं तो रिले सर्वर से होकर; दोनों ही तरह वे एंड-टू-एंड एन्क्रिप्टेड रहती हैं।';
+      'संपर्क सर्वर, रिले सर्वर और Cloudflare का STUN सर्वर आपका IP पता देखते हैं, और सीधे कनेक्ट होने पर दूसरा डिवाइस भी देखता है (जब तक निजता मोड चालू न हो)। इनमें से कोई भी फ़ाइलों के नाम, सामग्री या कुंजियाँ नहीं देखता। हमारे सर्वर अपना कोई लॉग नहीं रखते, लेकिन उन्हें चलाने वाला Cloudflare IP पतों के साथ अनुरोधों का एक नमूना कम से कम 31 दिन रखता है। जब संभव हो, फ़ाइलें सीधे डिवाइस के बीच जाती हैं, नहीं तो रिले सर्वर से होकर; दोनों ही तरह वे एंड-टू-एंड एन्क्रिप्टेड रहती हैं।';
 
   @override
   String get privacyMode => 'मेरा पता दूसरे डिवाइस से छिपाएँ';
@@ -576,6 +580,10 @@ class AppLocalizationsHi extends AppLocalizations {
       'TotalDrop पहले से .pkg, .deb या .rpm पैकेज से खुला है, इसलिए वही विंडो सामने लाई गई। एक समय में एक ही पैकेज इस्तेमाल करें: इसे खोलने के लिए उस विंडो को बंद करें।';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'कुछ आइटम Flatpak से पढ़े नहीं जा सकते। उन्हें फ़ाइलें जोड़ें से चुनें, या यह विंडो बंद करके दोबारा कोशिश करें।';
+
+  @override
   String get sendText => 'टेक्स्ट भेजें';
 
   @override
@@ -619,6 +627,10 @@ class AppLocalizationsHi extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'पहले से लिखा पाठ रखा गया है; क्लिपबोर्ड का उपयोग नहीं हुआ।';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'पहले से चुनी गई फ़ाइलें रखी गई हैं; क्लिपबोर्ड का उपयोग नहीं हुआ।';
 
   @override
   String get sendTextShortened =>
@@ -683,4 +695,64 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'बैटरी सेटिंग';
+
+  @override
+  String get receiveScanQr => 'QR कोड स्कैन करें';
+
+  @override
+  String get receiveScanQrHint =>
+      'भेजने वाले की स्क्रीन पर दिख रहे QR कोड की ओर कैमरा करें।';
+
+  @override
+  String get receiveCameraDenied =>
+      'कैमरे की अनुमति नहीं दी गई। आप अब भी कोड लिख या पेस्ट कर सकते हैं।';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'इस डिवाइस पर कोई कैमरा उपलब्ध नहीं है। इसके बजाय कोड लिखें या पेस्ट करें।';
+
+  @override
+  String get receiveWith => 'TotalDrop से प्राप्त करें';
+
+  @override
+  String get shareText => 'टेक्स्ट साझा करें';
+
+  @override
+  String get openLink => 'लिंक खोलें';
+
+  @override
+  String get openLinkTitle => 'यह लिंक खोलें?';
+
+  @override
+  String get openLinkBody => 'नीचे दिया गया पता आपके ब्राउज़र में खुलेगा।';
+
+  @override
+  String get openLinkConfirm => 'खोलें';
+
+  @override
+  String get openLinkFailed => 'इस डिवाइस का कोई भी ऐप लिंक नहीं खोल सका।';
+
+  @override
+  String get settingsShortcut => 'कीबोर्ड शॉर्टकट';
+
+  @override
+  String get settingsShortcutBody =>
+      'क्लिपबोर्ड के टेक्स्ट को भेजने के लिए तैयार रखकर कहीं से भी TotalDrop खोलें। जब तक आप कोड नहीं बनाते, कुछ भी भेजा नहीं जाता।';
+
+  @override
+  String get settingsShortcutUnset => 'सेट नहीं है';
+
+  @override
+  String get settingsShortcutSet => 'शॉर्टकट सेट करें';
+
+  @override
+  String get settingsShortcutChange => 'शॉर्टकट बदलें';
+
+  @override
+  String get settingsShortcutManual =>
+      'यह डेस्कटॉप यहाँ से ऐप शॉर्टकट सेट नहीं करता। अपने डेस्कटॉप या विंडो मैनेजर की सेटिंग में इस कमांड के लिए कोई कुंजी जोड़ें:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'यह ट्रांसफ़र होस्टेड रिले की आकार सीमा से बड़ा है। सीधे ट्रांसफ़र के लिए गोपनीयता मोड बंद करें, या स्व-होस्टेड रिले का उपयोग करें।';
 }

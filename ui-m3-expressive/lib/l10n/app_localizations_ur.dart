@@ -287,6 +287,10 @@ class AppLocalizationsUr extends AppLocalizations {
       'سرور کا پتہ درست نہیں۔ اسے wss:// سے شروع ہونا چاہیے۔';
 
   @override
+  String get errorRateLimited =>
+      'بہت تیزی سے بار بار کوشش کی جا رہی ہے؛ تھوڑا انتظار کریں اور دوبارہ کوشش کریں۔';
+
+  @override
   String get errorConnect =>
       'دوسرے آلے سے رابطہ نہیں ہو سکا۔ یقینی بنائیں کہ دونوں آلات آن لائن ہیں اور دوبارہ کوشش کریں۔';
 
@@ -369,7 +373,7 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'رابطہ سرور، ریلے اور Cloudflare کا STUN سرور آپ کا IP پتہ دیکھتے ہیں، اور براہ راست منسلک ہونے پر دوسرا آلہ بھی دیکھتا ہے (جب تک رازداری موڈ آن نہ ہو)۔ ان میں سے کوئی بھی فائلوں کے نام، مواد یا کلیدیں نہیں دیکھتا، اور ہمارے سرور کوئی لاگ نہیں رکھتے۔ جب ممکن ہو فائلیں براہ راست آلات کے درمیان جاتی ہیں، ورنہ ریلے کے ذریعے؛ دونوں صورتوں میں وہ اینڈ ٹو اینڈ انکرپٹڈ ہوتی ہیں۔';
+      'رابطہ سرور، ریلے اور Cloudflare کا STUN سرور آپ کا IP پتہ دیکھتے ہیں، اور براہ راست منسلک ہونے پر دوسرا آلہ بھی دیکھتا ہے (جب تک رازداری موڈ آن نہ ہو)۔ ان میں سے کوئی بھی فائلوں کے نام، مواد یا کلیدیں نہیں دیکھتا۔ ہمارے سرور اپنا کوئی لاگ نہیں رکھتے، لیکن انہیں چلانے والا Cloudflare IP پتوں کے ساتھ درخواستوں کا ایک نمونہ کم از کم 31 دن رکھتا ہے۔ جب ممکن ہو فائلیں براہ راست آلات کے درمیان جاتی ہیں، ورنہ ریلے کے ذریعے؛ دونوں صورتوں میں وہ اینڈ ٹو اینڈ انکرپٹڈ ہوتی ہیں۔';
 
   @override
   String get privacyMode => 'میرا پتہ دوسرے آلے سے چھپائیں';
@@ -575,6 +579,10 @@ class AppLocalizationsUr extends AppLocalizations {
       'TotalDrop پہلے ہی .pkg، .deb یا .rpm پیکیج سے کھلا ہے، اس لیے وہی ونڈو سامنے لائی گئی۔ ایک وقت میں ایک ہی پیکیج استعمال کریں: اسے کھولنے کے لیے اس ونڈو کو بند کریں۔';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'کچھ آئٹمز Flatpak سے پڑھے نہیں جا سکتے۔ انہیں فائلیں شامل کریں کے ذریعے منتخب کریں، یا یہ ونڈو بند کر کے دوبارہ کوشش کریں۔';
+
+  @override
   String get sendText => 'متن بھیجیں';
 
   @override
@@ -618,6 +626,10 @@ class AppLocalizationsUr extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'پہلے سے لکھا متن رکھا گیا ہے، کلپ بورڈ استعمال نہیں ہوا۔';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'پہلے سے منتخب فائلیں رکھی گئی ہیں، کلپ بورڈ استعمال نہیں ہوا۔';
 
   @override
   String get sendTextShortened =>
@@ -682,4 +694,64 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'بیٹری کی ترتیبات';
+
+  @override
+  String get receiveScanQr => 'QR کوڈ اسکین کریں';
+
+  @override
+  String get receiveScanQrHint =>
+      'بھیجنے والے کی اسکرین پر موجود QR کوڈ کی طرف کیمرہ کریں۔';
+
+  @override
+  String get receiveCameraDenied =>
+      'کیمرے تک رسائی کی اجازت نہیں ملی۔ آپ پھر بھی کوڈ لکھ یا پیسٹ کر سکتے ہیں۔';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'اس آلے پر کوئی کیمرہ دستیاب نہیں ہے۔ اس کے بجائے کوڈ لکھیں یا پیسٹ کریں۔';
+
+  @override
+  String get receiveWith => 'TotalDrop سے وصول کریں';
+
+  @override
+  String get shareText => 'متن شیئر کریں';
+
+  @override
+  String get openLink => 'لنک کھولیں';
+
+  @override
+  String get openLinkTitle => 'یہ لنک کھولیں؟';
+
+  @override
+  String get openLinkBody => 'نیچے دیا گیا پتہ آپ کے براؤزر میں کھلے گا۔';
+
+  @override
+  String get openLinkConfirm => 'کھولیں';
+
+  @override
+  String get openLinkFailed => 'اس آلے پر کوئی ایپ لنک نہیں کھول سکی۔';
+
+  @override
+  String get settingsShortcut => 'کی بورڈ شارٹ کٹ';
+
+  @override
+  String get settingsShortcutBody =>
+      'کلپ بورڈ کے متن کو بھیجنے کے لیے تیار رکھتے ہوئے کہیں سے بھی TotalDrop کھولیں۔ جب تک آپ کوڈ نہیں بناتے، کچھ بھی نہیں بھیجا جاتا۔';
+
+  @override
+  String get settingsShortcutUnset => 'مقرر نہیں';
+
+  @override
+  String get settingsShortcutSet => 'شارٹ کٹ مقرر کریں';
+
+  @override
+  String get settingsShortcutChange => 'شارٹ کٹ بدلیں';
+
+  @override
+  String get settingsShortcutManual =>
+      'یہ ڈیسک ٹاپ یہاں سے ایپ شارٹ کٹ مقرر نہیں کرتا۔ اپنے ڈیسک ٹاپ یا ونڈو مینیجر کی ترتیبات میں کوئی کلید اس کمانڈ سے جوڑیں:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'یہ منتقلی ہوسٹ شدہ ریلے کی حجم کی حد سے زیادہ ہے۔ براہِ راست منتقلی کے لیے رازداری کا موڈ بند کریں، یا خود ہوسٹ کردہ ریلے استعمال کریں۔';
 }

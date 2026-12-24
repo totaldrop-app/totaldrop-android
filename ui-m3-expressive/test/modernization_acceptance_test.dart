@@ -86,62 +86,62 @@ void main() {
       expect(dark.onSurface, Brand.paper);
     });
 
-    test('systemOverlayStyleFor disables status and navigation bar contrast', () {
-      final lightOverlay = systemOverlayStyleFor(Brightness.light);
-      expect(lightOverlay.statusBarColor, Colors.transparent);
-      expect(lightOverlay.statusBarIconBrightness, Brightness.dark);
-      expect(lightOverlay.statusBarBrightness, Brightness.light);
-      expect(lightOverlay.systemStatusBarContrastEnforced, isFalse);
-      expect(lightOverlay.systemNavigationBarColor, Colors.transparent);
-      expect(lightOverlay.systemNavigationBarDividerColor, Colors.transparent);
-      expect(lightOverlay.systemNavigationBarIconBrightness, Brightness.dark);
-      expect(lightOverlay.systemNavigationBarContrastEnforced, isFalse);
-
-      final darkOverlay = systemOverlayStyleFor(Brightness.dark);
-      expect(darkOverlay.statusBarColor, Colors.transparent);
-      expect(darkOverlay.statusBarIconBrightness, Brightness.light);
-      expect(darkOverlay.statusBarBrightness, Brightness.dark);
-      expect(darkOverlay.systemStatusBarContrastEnforced, isFalse);
-      expect(darkOverlay.systemNavigationBarColor, Colors.transparent);
-      expect(darkOverlay.systemNavigationBarDividerColor, Colors.transparent);
-      expect(darkOverlay.systemNavigationBarIconBrightness, Brightness.light);
-      expect(darkOverlay.systemNavigationBarContrastEnforced, isFalse);
-    });
-
     test(
-      'buildTheme configures Material 3 Expressive, predictive back, and flat surfaces',
+      'systemOverlayStyleFor disables status and navigation bar contrast',
       () {
-        final theme = buildTheme(fallbackScheme(Brightness.dark));
-        expect(theme.useMaterial3, isTrue);
-        expect(theme.scaffoldBackgroundColor, Brand.night);
-        expect(theme.appBarTheme.elevation, 0);
+        final lightOverlay = systemOverlayStyleFor(Brightness.light);
+        expect(lightOverlay.statusBarColor, Colors.transparent);
+        expect(lightOverlay.statusBarIconBrightness, Brightness.dark);
+        expect(lightOverlay.statusBarBrightness, Brightness.light);
+        expect(lightOverlay.systemStatusBarContrastEnforced, isFalse);
+        expect(lightOverlay.systemNavigationBarColor, Colors.transparent);
         expect(
-          theme.appBarTheme.systemOverlayStyle,
-          systemOverlayStyleFor(Brightness.dark),
-        );
-        expect(theme.cardTheme.elevation, 0);
-        expect(
-          theme.iconButtonTheme.variant,
-          StyleVariant.material3Expressive,
-        );
-        expect(
-          theme.pageTransitionsTheme.builders[TargetPlatform.android],
-          isA<PredictiveBackPageTransitionsBuilder>(),
-        );
-        expect(
-          theme.segmentedButtonTheme.style?.elevation?.resolve(
-            const <WidgetState>{},
-          ),
-          0,
-        );
-        expect(
-          theme.segmentedButtonTheme.style?.surfaceTintColor?.resolve(
-            const <WidgetState>{},
-          ),
+          lightOverlay.systemNavigationBarDividerColor,
           Colors.transparent,
         );
+        expect(lightOverlay.systemNavigationBarIconBrightness, Brightness.dark);
+        expect(lightOverlay.systemNavigationBarContrastEnforced, isFalse);
+
+        final darkOverlay = systemOverlayStyleFor(Brightness.dark);
+        expect(darkOverlay.statusBarColor, Colors.transparent);
+        expect(darkOverlay.statusBarIconBrightness, Brightness.light);
+        expect(darkOverlay.statusBarBrightness, Brightness.dark);
+        expect(darkOverlay.systemStatusBarContrastEnforced, isFalse);
+        expect(darkOverlay.systemNavigationBarColor, Colors.transparent);
+        expect(darkOverlay.systemNavigationBarDividerColor, Colors.transparent);
+        expect(darkOverlay.systemNavigationBarIconBrightness, Brightness.light);
+        expect(darkOverlay.systemNavigationBarContrastEnforced, isFalse);
       },
     );
+
+    test('buildTheme configures Material 3 Expressive, predictive back, and flat surfaces', () {
+      final theme = buildTheme(fallbackScheme(Brightness.dark));
+      expect(theme.useMaterial3, isTrue);
+      expect(theme.scaffoldBackgroundColor, Brand.night);
+      expect(theme.appBarTheme.elevation, 0);
+      expect(
+        theme.appBarTheme.systemOverlayStyle,
+        systemOverlayStyleFor(Brightness.dark),
+      );
+      expect(theme.cardTheme.elevation, 0);
+      expect(theme.iconButtonTheme.variant, StyleVariant.material3Expressive);
+      expect(
+        theme.pageTransitionsTheme.builders[TargetPlatform.android],
+        isA<PredictiveBackPageTransitionsBuilder>(),
+      );
+      expect(
+        theme.segmentedButtonTheme.style?.elevation?.resolve(
+          const <WidgetState>{},
+        ),
+        0,
+      );
+      expect(
+        theme.segmentedButtonTheme.style?.surfaceTintColor?.resolve(
+          const <WidgetState>{},
+        ),
+        Colors.transparent,
+      );
+    });
 
     testWidgets(
       'SystemMotion wraps its child in AnnotatedRegion<SystemUiOverlayStyle>',
@@ -185,9 +185,9 @@ void main() {
               ),
               home: Builder(
                 builder: (context) {
-                  capturedDuration = IconButtonTheme.of(
-                    context,
-                  ).style?.animationDuration;
+                  capturedDuration = IconButtonTheme.of(context)
+                      .style
+                      ?.animationDuration;
                   return const SizedBox.shrink();
                 },
               ),
@@ -210,7 +210,7 @@ void main() {
     );
 
     testWidgets(
-      'SettingsView wraps its ListView in SafeArea(top: false, bottom: true) for bottom insets',
+      'SettingsView uses SafeArea(bottom: false) and pads ListView for bottom insets',
       (tester) async {
         final settings = _FakeSettings();
         addTearDown(settings.dispose);
@@ -226,7 +226,7 @@ void main() {
                 size: Size(400, 800),
                 padding: EdgeInsets.only(bottom: 48),
               ),
-              child: SettingsView(settings: settings, version: '0.2.0'),
+              child: SettingsView(settings: settings, version: '0.4.0-beta.1'),
             ),
           ),
         );
@@ -244,60 +244,69 @@ void main() {
         );
         expect(safeAreaFinder, findsOneWidget);
         final safeArea = tester.widget<SafeArea>(safeAreaFinder);
-        expect(safeArea.top, isFalse);
-        expect(safeArea.bottom, isTrue);
+        expect(safeArea.bottom, isFalse);
 
-        expect(
-          tester.getBottomLeft(listFinder).dy,
-          lessThanOrEqualTo(800 - 48),
-        );
+        final listView = tester.widget<ListView>(listFinder);
+        final resolvedPadding = listView.padding?.resolve(TextDirection.ltr);
+        expect(resolvedPadding?.bottom, greaterThanOrEqualTo(48));
       },
     );
   });
 
   group('Manifest and Gradle Modernization Declarations', () {
-    test(
-      'AndroidManifest specifies predictive back, RTL and verified App Links',
-      () {
-        final manifestFile = _resolveModuleFile(
-          'android/app/src/main/AndroidManifest.xml',
-        );
-        expect(manifestFile.existsSync(), isTrue);
-        final text = manifestFile.readAsStringSync();
+    test('AndroidManifest specifies predictive back, RTL, verified App Links, and ADR 0023 permissions', () {
+      final manifestFile = _resolveModuleFile(
+        'android/app/src/main/AndroidManifest.xml',
+      );
+      expect(manifestFile.existsSync(), isTrue);
+      final text = manifestFile.readAsStringSync();
 
+      expect(
+        text.contains('android:enableOnBackInvokedCallback="true"'),
+        isTrue,
+        reason: 'Must opt into predictive back navigation for API 33-35',
+      );
+      expect(
+        text.contains('android:supportsRtl="true"'),
+        isTrue,
+        reason: 'Must support right-to-left layout mirroring',
+      );
+      expect(
+        text.contains('android:autoVerify="true"'),
+        isTrue,
+        reason: 'Must verify App Links on Android',
+      );
+      // ADR 0023 (#29): optional runtime CAMERA for QR scan must keep camera
+      // hardware features optional (`required="false"`).
+      if (text.contains('android.permission.CAMERA')) {
         expect(
-          text.contains('android:enableOnBackInvokedCallback="true"'),
+          text.contains('android.hardware.camera"'),
           isTrue,
-          reason: 'Must opt into predictive back navigation for API 33-35',
+          reason: 'CAMERA permission must declare optional android.hardware.camera feature',
         );
         expect(
-          text.contains('android:supportsRtl="true"'),
+          text.contains('android.hardware.camera.any"'),
           isTrue,
-          reason: 'Must support right-to-left layout mirroring',
+          reason: 'CAMERA permission must declare optional android.hardware.camera.any feature',
         );
         expect(
-          text.contains('android:autoVerify="true"'),
+          text.contains('android:required="false"'),
           isTrue,
-          reason: 'Must verify App Links on Android',
+          reason: 'Camera features must be marked android:required="false" (ADR 0023)',
         );
-        expect(
-          text.contains('android.permission.CAMERA'),
-          isFalse,
-          reason: 'totaldrop-android strictly prohibits camera permissions',
-        );
-        expect(
-          text.contains('android.permission.RECORD_AUDIO'),
-          isFalse,
-          reason: 'totaldrop-android strictly prohibits audio permissions',
-        );
-        expect(
-          text.contains('com.google.android.gms.permission.AD_ID'),
-          isFalse,
-          reason:
-              'totaldrop-android strictly prohibits advertising ID permissions',
-        );
-      },
-    );
+      }
+      expect(
+        text.contains('android.permission.RECORD_AUDIO'),
+        isFalse,
+        reason: 'totaldrop-android strictly prohibits audio permissions',
+      );
+      expect(
+        text.contains('com.google.android.gms.permission.AD_ID'),
+        isFalse,
+        reason:
+            'totaldrop-android strictly prohibits advertising ID permissions',
+      );
+    });
 
     test(
       'build.gradle.kts pins targetSdk 37 and 16 KB uncompressed packaging',

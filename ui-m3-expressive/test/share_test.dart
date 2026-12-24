@@ -41,11 +41,24 @@ class FakeLaunches implements LaunchSource {
 PickedFile shared(String name) =>
     PickedFile(name: name, path: '/cache/shared/1/$name', size: 10);
 
-/// The send screen asks the core whether a text holds hidden characters.
+/// The send screen asks the core whether a text or filename holds hidden
+/// characters.
 class _Rust implements RustLibApi {
+  @override
+  String crateApiL10NRevealControls({required String name}) =>
+      name.replaceAll('\u202E', '<U+202E>');
+
   @override
   ShownText crateApiL10NShownText({required String text}) =>
       ShownText(text: text, short: false, hidden: text.contains('\u202E'));
+
+  @override
+  QrGrid crateApiTransferQrForCode({required String code}) =>
+      QrGrid(modules: '${'10' * 220}1', width: 21);
+
+  @override
+  String? crateApiL10NSingleWebUrl({required String text}) =>
+      text.startsWith('https://') ? text : null;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -422,7 +435,13 @@ void main() {
       await settle(tester);
       expect(find.byType(SendView), findsOneWidget);
       expect(send.textMode, isTrue);
-      expect(find.text('Send text'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.text('Send text'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('https://example.org/'), findsOneWidget);
     });
 
@@ -550,21 +569,29 @@ void main() {
       expect(receive.input, isEmpty);
     });
 
-    // A code cut short, or with a slash a chat app added, was dropped
-    // without a word (#445 review).
+    // A code cut short, with a slash a chat app added (#445 review), or
+    // with a query string in front of the fragment (#516) was dropped
+    // without a word.
     testWidgets('a link whose code is not a code says so', (tester) async {
-      await pumpApp(tester);
-      launches.add(const OpenLink('totaldrop://r/7-harbor'));
-      await settle(tester);
-      expect(find.byType(ReceiveView), findsOneWidget);
-      expect(receive.input, isEmpty);
-      expect(
-        find.text(
-          'That does not look like a code. It starts with a number, then '
-          'two or three words.',
-        ),
-        findsOneWidget,
-      );
+      for (final link in [
+        'totaldrop://r/7-harbor',
+        'https://totaldrop.app/r?x#7-harbor-rocket',
+      ]) {
+        await pumpApp(tester);
+        launches.add(OpenLink(link));
+        await settle(tester);
+        expect(find.byType(ReceiveView), findsOneWidget, reason: link);
+        expect(receive.input, isEmpty, reason: link);
+        expect(
+          find.text(
+            'That does not look like a code. It starts with a number, then '
+            'two or three words.',
+          ),
+          findsOneWidget,
+          reason: link,
+        );
+        receive.reset();
+      }
     });
 
     testWidgets('a link with nothing where the code goes says nothing', (
@@ -639,5 +666,66 @@ void main() {
       expect(receive.receivedText, 'only here', reason: 'nowhere else');
       expect(find.byType(ReceiveView), findsOneWidget);
     });
+
+    testWidgets(
+      'a share or multi-window drop leaves a received text on the screen',
+      (tester) async {
+        await pumpApp(tester);
+        repo
+          ..connected = Completer()
+          ..events = StreamController();
+        receive.setInput('3-old-code');
+        final connected = receive.connect();
+        repo.connected.complete(FakeOffer(isText: true));
+        await connected;
+        await receive.accept();
+        repo.events.add(
+          TransferEvent(
+            kind: EventKind.finished,
+            words: const [],
+            done: 0,
+            total: 0,
+            summary: TransferSummary(
+              filesOk: 0,
+              filesFailed: 0,
+              bytes: 9,
+              saved: const [],
+              text: 'only here',
+            ),
+            error: null,
+          ),
+        );
+        await settle(tester);
+        expect(receive.receivedText, 'only here');
+
+        launches.add(const ShareCopying(9));
+        await settle(tester);
+        expect(launches.dropped, [9], reason: 'its copy is deleted');
+        expect(receive.receivedText, 'only here', reason: 'not replaced');
+        expect(find.byType(ReceiveView), findsOneWidget);
+        expect(find.byType(SendView), findsNothing);
+        expect(
+          find.text(
+            'Finish or stop what is on the screen, then open the link again.',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('A transfer is still running'),
+          findsNothing,
+        );
+
+        launches.add(const SharedText('dropped text'));
+        await settle(tester);
+        expect(send.text, isEmpty);
+        expect(receive.receivedText, 'only here', reason: 'still on screen');
+        expect(find.byType(ReceiveView), findsOneWidget);
+        expect(find.byType(SendView), findsNothing);
+        expect(
+          find.textContaining('A transfer is still running'),
+          findsNothing,
+        );
+      },
+    );
   });
 }

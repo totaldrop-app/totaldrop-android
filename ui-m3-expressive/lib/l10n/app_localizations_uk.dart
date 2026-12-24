@@ -294,6 +294,10 @@ class AppLocalizationsUk extends AppLocalizations {
       'Неправильна адреса сервера. Вона має починатися з wss://.';
 
   @override
+  String get errorRateLimited =>
+      'Занадто часті спроби; зачекайте трохи й спробуйте знову.';
+
+  @override
   String get errorConnect =>
       'Не вдалося підключитися до іншого пристрою. Переконайтеся, що обидва пристрої в мережі, і спробуйте знову.';
 
@@ -377,7 +381,7 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'Сервер зустрічі, ретранслятор і STUN-сервер Cloudflare бачать вашу IP-адресу, як і інший пристрій під час прямого з\'єднання (якщо не ввімкнено режим конфіденційності). Ніхто з них не бачить назв файлів, їхнього вмісту чи ключів, а наші сервери не ведуть журналів. Файли йдуть напряму між пристроями, коли це можливо, а інакше через ретранслятор; в обох випадках вони наскрізно зашифровані.';
+      'Сервер зустрічі, ретранслятор і STUN-сервер Cloudflare бачать вашу IP-адресу, як і інший пристрій під час прямого з\'єднання (якщо не ввімкнено режим конфіденційності). Ніхто з них не бачить назв файлів, їхнього вмісту чи ключів. Наші сервери не ведуть власних журналів, але Cloudflare, який їх обслуговує, зберігає вибірку запитів з IP-адресами щонайменше 31 день. Файли йдуть напряму між пристроями, коли це можливо, а інакше через ретранслятор; в обох випадках вони наскрізно зашифровані.';
 
   @override
   String get privacyMode => 'Приховувати мою адресу від іншого пристрою';
@@ -586,6 +590,10 @@ class AppLocalizationsUk extends AppLocalizations {
       'TotalDrop уже відкрито з пакета .pkg, .deb чи .rpm, тож те вікно виведено на передній план. Використовуйте одночасно лише один пакет: закрийте те вікно, щоб відкрити цей.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'Деякі елементи не вдається прочитати з Flatpak. Виберіть їх через «Додати файли» або закрийте це вікно й спробуйте ще раз.';
+
+  @override
   String get sendText => 'Надіслати текст';
 
   @override
@@ -628,6 +636,10 @@ class AppLocalizationsUk extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'Уже набраний текст збережено, буфер обміну не використано.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'Уже вибрані файли збережено, буфер обміну не використано.';
 
   @override
   String get sendTextShortened =>
@@ -692,4 +704,65 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'Налаштування батареї';
+
+  @override
+  String get receiveScanQr => 'Сканувати QR-код';
+
+  @override
+  String get receiveScanQrHint =>
+      'Наведіть камеру на QR-код на екрані відправника.';
+
+  @override
+  String get receiveCameraDenied =>
+      'Доступ до камери не надано. Ви все одно можете ввести або вставити код.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'На цьому пристрої немає доступної камери. Введіть або вставте код вручну.';
+
+  @override
+  String get receiveWith => 'Отримати через TotalDrop';
+
+  @override
+  String get shareText => 'Поділитися текстом';
+
+  @override
+  String get openLink => 'Відкрити посилання';
+
+  @override
+  String get openLinkTitle => 'Відкрити це посилання?';
+
+  @override
+  String get openLinkBody => 'Адреса нижче відкриється у вашому браузері.';
+
+  @override
+  String get openLinkConfirm => 'Відкрити';
+
+  @override
+  String get openLinkFailed =>
+      'Жодна програма на цьому пристрої не змогла відкрити посилання.';
+
+  @override
+  String get settingsShortcut => 'Комбінація клавіш';
+
+  @override
+  String get settingsShortcutBody =>
+      'Відкривайте TotalDrop звідки завгодно з текстом із буфера обміну, готовим до надсилання. Нічого не надсилається, доки ви не створите код.';
+
+  @override
+  String get settingsShortcutUnset => 'Не задано';
+
+  @override
+  String get settingsShortcutSet => 'Задати комбінацію';
+
+  @override
+  String get settingsShortcutChange => 'Змінити комбінацію';
+
+  @override
+  String get settingsShortcutManual =>
+      'Це середовище не налаштовує комбінації клавіш програм звідси. Призначте клавішу в налаштуваннях стільниці або віконного менеджера для команди:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'Ця передача перевищує обмеження розміру розміщеного ретранслятора. Вимкніть режим конфіденційності для прямої передачі або скористайтеся власним ретранслятором.';
 }

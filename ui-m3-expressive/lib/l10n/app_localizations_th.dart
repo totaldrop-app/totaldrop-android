@@ -272,6 +272,9 @@ class AppLocalizationsTh extends AppLocalizations {
       'ที่อยู่เซิร์ฟเวอร์ไม่ถูกต้อง ต้องขึ้นต้นด้วย wss://';
 
   @override
+  String get errorRateLimited => 'ลองบ่อยเกินไป รอสักครู่แล้วลองใหม่อีกครั้ง';
+
+  @override
   String get errorConnect =>
       'เชื่อมต่อกับอุปกรณ์อีกเครื่องไม่ได้ ตรวจสอบว่าอุปกรณ์ทั้งสองออนไลน์อยู่ แล้วลองอีกครั้ง';
 
@@ -352,7 +355,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'เซิร์ฟเวอร์นัดพบ เซิร์ฟเวอร์รีเลย์ และเซิร์ฟเวอร์ STUN ของ Cloudflare จะเห็นที่อยู่ IP ของคุณ และอุปกรณ์อีกเครื่องก็เห็นด้วยเมื่อเชื่อมต่อโดยตรง (เว้นแต่จะเปิดโหมดความเป็นส่วนตัว) ไม่มีฝ่ายใดเห็นชื่อไฟล์ เนื้อหา หรือคีย์ และเซิร์ฟเวอร์ของเราไม่เก็บบันทึก ไฟล์จะส่งระหว่างอุปกรณ์โดยตรงเมื่อทำได้ ไม่เช่นนั้นจะผ่านเซิร์ฟเวอร์รีเลย์ ไม่ว่าทางใดก็เข้ารหัสตั้งแต่ต้นทางถึงปลายทาง';
+      'เซิร์ฟเวอร์นัดพบ เซิร์ฟเวอร์รีเลย์ และเซิร์ฟเวอร์ STUN ของ Cloudflare จะเห็นที่อยู่ IP ของคุณ และอุปกรณ์อีกเครื่องก็เห็นด้วยเมื่อเชื่อมต่อโดยตรง (เว้นแต่จะเปิดโหมดความเป็นส่วนตัว) ไม่มีฝ่ายใดเห็นชื่อไฟล์ เนื้อหา หรือคีย์ เซิร์ฟเวอร์ของเราไม่เก็บบันทึกของตัวเอง แต่ Cloudflare ซึ่งดำเนินการเซิร์ฟเวอร์เหล่านั้นเก็บตัวอย่างคำขอพร้อมที่อยู่ IP ไว้อย่างน้อย 31 วัน ไฟล์จะส่งระหว่างอุปกรณ์โดยตรงเมื่อทำได้ ไม่เช่นนั้นจะผ่านเซิร์ฟเวอร์รีเลย์ ไม่ว่าทางใดก็เข้ารหัสตั้งแต่ต้นทางถึงปลายทาง';
 
   @override
   String get privacyMode => 'ซ่อนที่อยู่ของฉันจากอุปกรณ์อีกเครื่อง';
@@ -555,6 +558,10 @@ class AppLocalizationsTh extends AppLocalizations {
       'TotalDrop เปิดอยู่แล้วจากแพ็กเกจ .pkg, .deb หรือ .rpm จึงนำหน้าต่างนั้นขึ้นมาด้านหน้า ใช้แพ็กเกจครั้งละหนึ่งแพ็กเกจ: ปิดหน้าต่างนั้นเพื่อเปิดอันนี้';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'อ่านบางรายการจาก Flatpak ไม่ได้ ให้เลือกผ่าน เพิ่มไฟล์ หรือปิดหน้าต่างนี้แล้วลองอีกครั้ง';
+
+  @override
   String get sendText => 'ส่งข้อความ';
 
   @override
@@ -597,6 +604,10 @@ class AppLocalizationsTh extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'ข้อความที่พิมพ์ไว้ยังอยู่ และไม่ได้ใช้คลิปบอร์ด';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'ไฟล์ที่เลือกไว้ยังอยู่ และไม่ได้ใช้คลิปบอร์ด';
 
   @override
   String get sendTextShortened => 'แสดงเฉพาะตอนต้นของข้อความ แต่จะส่งทั้งหมด';
@@ -660,4 +671,63 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'การตั้งค่าแบตเตอรี่';
+
+  @override
+  String get receiveScanQr => 'สแกนคิวอาร์โค้ด';
+
+  @override
+  String get receiveScanQrHint => 'หันกล้องไปที่คิวอาร์โค้ดบนหน้าจอของผู้ส่ง';
+
+  @override
+  String get receiveCameraDenied =>
+      'ไม่ได้รับอนุญาตให้ใช้กล้อง คุณยังพิมพ์หรือวางรหัสได้';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'ไม่มีกล้องที่ใช้งานได้ในอุปกรณ์นี้ โปรดพิมพ์หรือวางรหัสแทน';
+
+  @override
+  String get receiveWith => 'รับด้วย TotalDrop';
+
+  @override
+  String get shareText => 'แชร์ข้อความ';
+
+  @override
+  String get openLink => 'เปิดลิงก์';
+
+  @override
+  String get openLinkTitle => 'เปิดลิงก์นี้หรือไม่';
+
+  @override
+  String get openLinkBody => 'ที่อยู่ด้านล่างจะเปิดในเบราว์เซอร์ของคุณ';
+
+  @override
+  String get openLinkConfirm => 'เปิด';
+
+  @override
+  String get openLinkFailed => 'ไม่มีแอปใดในอุปกรณ์นี้ที่เปิดลิงก์ได้';
+
+  @override
+  String get settingsShortcut => 'ปุ่มลัดแป้นพิมพ์';
+
+  @override
+  String get settingsShortcutBody =>
+      'เปิด TotalDrop จากที่ใดก็ได้พร้อมข้อความในคลิปบอร์ดที่เตรียมไว้ส่ง จะไม่มีการส่งใด ๆ จนกว่าคุณจะสร้างรหัส';
+
+  @override
+  String get settingsShortcutUnset => 'ไม่ได้ตั้งค่า';
+
+  @override
+  String get settingsShortcutSet => 'ตั้งปุ่มลัด';
+
+  @override
+  String get settingsShortcutChange => 'เปลี่ยนปุ่มลัด';
+
+  @override
+  String get settingsShortcutManual =>
+      'เดสก์ท็อปนี้ไม่รองรับการตั้งปุ่มลัดของแอปจากที่นี่ กำหนดปุ่มในการตั้งค่าเดสก์ท็อปหรือตัวจัดการหน้าต่างของคุณให้กับคำสั่ง:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'การถ่ายโอนนี้เกินขีดจำกัดขนาดของรีเลย์ที่โฮสต์ไว้ ปิดโหมดความเป็นส่วนตัวเพื่อถ่ายโอนโดยตรง หรือใช้รีเลย์ที่โฮสต์เอง';
 }

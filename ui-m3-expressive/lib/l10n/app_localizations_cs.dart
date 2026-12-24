@@ -294,6 +294,10 @@ class AppLocalizationsCs extends AppLocalizations {
       'Adresa serveru není platná. Musí začínat wss://.';
 
   @override
+  String get errorRateLimited =>
+      'Příliš mnoho pokusů za sebou; chvíli počkejte a zkuste to znovu.';
+
+  @override
   String get errorConnect =>
       'Nelze se připojit k druhému zařízení. Zkontrolujte, že jsou obě zařízení online, a zkuste to znovu.';
 
@@ -376,7 +380,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'Server pro navázání spojení, zprostředkující server a STUN server Cloudflare vidí vaši IP adresu, stejně jako druhé zařízení při přímém spojení (pokud není zapnutý režim soukromí). Žádný z nich nevidí názvy souborů, jejich obsah ani klíče a naše servery nevedou záznamy. Soubory jdou přímo mezi zařízeními, když to jde, jinak přes zprostředkující server; v obou případech jsou koncově šifrované.';
+      'Server pro navázání spojení, zprostředkující server a STUN server Cloudflare vidí vaši IP adresu, stejně jako druhé zařízení při přímém spojení (pokud není zapnutý režim soukromí). Žádný z nich nevidí názvy souborů, jejich obsah ani klíče. Naše servery samy nevedou záznamy, ale Cloudflare, který je provozuje, uchovává vzorek požadavků s IP adresami nejméně 31 dní. Soubory jdou přímo mezi zařízeními, když to jde, jinak přes zprostředkující server; v obou případech jsou koncově šifrované.';
 
   @override
   String get privacyMode => 'Skrýt mou adresu před druhým zařízením';
@@ -586,6 +590,10 @@ class AppLocalizationsCs extends AppLocalizations {
       'TotalDrop je už otevřený z balíčku .pkg, .deb nebo .rpm, takže se jeho okno přeneslo do popředí. Používejte vždy jen jeden balíček: pro otevření tohoto ukončete to okno.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'Některé položky nelze z Flatpaku přečíst. Vyberte je pomocí Přidat soubory, nebo toto okno zavřete a zkuste to znovu.';
+
+  @override
   String get sendText => 'Odeslat text';
 
   @override
@@ -628,6 +636,10 @@ class AppLocalizationsCs extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'Napsaný text zůstal, schránka nebyla použita.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'Vybrané soubory zůstaly, schránka nebyla použita.';
 
   @override
   String get sendTextShortened =>
@@ -692,4 +704,65 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'Nastavení baterie';
+
+  @override
+  String get receiveScanQr => 'Naskenovat QR kód';
+
+  @override
+  String get receiveScanQrHint =>
+      'Namiřte fotoaparát na QR kód na obrazovce odesílatele.';
+
+  @override
+  String get receiveCameraDenied =>
+      'Přístup k fotoaparátu nebyl povolen. Kód můžete dál napsat nebo vložit.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'Na tomto zařízení není dostupný fotoaparát. Kód napište nebo vložte.';
+
+  @override
+  String get receiveWith => 'Přijmout přes TotalDrop';
+
+  @override
+  String get shareText => 'Sdílet text';
+
+  @override
+  String get openLink => 'Otevřít odkaz';
+
+  @override
+  String get openLinkTitle => 'Otevřít tento odkaz?';
+
+  @override
+  String get openLinkBody => 'Adresa níže se otevře v prohlížeči.';
+
+  @override
+  String get openLinkConfirm => 'Otevřít';
+
+  @override
+  String get openLinkFailed =>
+      'Žádná aplikace v tomto zařízení nedokázala odkaz otevřít.';
+
+  @override
+  String get settingsShortcut => 'Klávesová zkratka';
+
+  @override
+  String get settingsShortcutBody =>
+      'Otevřete TotalDrop odkudkoli s textem ze schránky připraveným k odeslání. Nic se neodešle, dokud nevytvoříte kód.';
+
+  @override
+  String get settingsShortcutUnset => 'Nenastaveno';
+
+  @override
+  String get settingsShortcutSet => 'Nastavit zkratku';
+
+  @override
+  String get settingsShortcutChange => 'Změnit zkratku';
+
+  @override
+  String get settingsShortcutManual =>
+      'Toto prostředí nenastavuje zkratky aplikací odtud. Přiřaďte klávesu v nastavení prostředí nebo správce oken příkazu:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'Tento přenos překračuje limit velikosti hostovaného přenašeče. Pro přímý přenos vypněte režim soukromí nebo použijte vlastní přenašeč.';
 }

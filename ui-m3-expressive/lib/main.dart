@@ -4,10 +4,13 @@
 import 'dart:io';
 
 import 'package:dynamic_color/dynamic_color.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'data/background_access.dart';
 import 'data/launch_source.dart';
+import 'data/network_bridge.dart';
+import 'data/qr_scanner.dart';
 import 'data/settings_repository.dart';
 import 'data/transfer_keep_alive.dart';
 import 'data/transfer_repository.dart';
@@ -27,12 +30,18 @@ import 'ui/setup/background_reminder.dart';
 /// Shown in Settings; kept in step with pubspec.yaml by the release script.
 const appVersion = String.fromEnvironment(
   'TOTALDROP_VERSION',
-  defaultValue: '0.3.0-beta.7',
+  defaultValue: '0.4.0-beta.1',
 );
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (Platform.isAndroid) {
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  }
   await RustLib.init();
+  if (Platform.isAndroid) {
+    await AndroidNetworkBridge.start();
+  }
   final settings = await SettingsRepository.load();
   final transfers = TransferRepository(settings);
   // The notification that keeps a transfer going in the background speaks
@@ -57,12 +66,16 @@ Future<void> main() async {
   final LaunchSource launches = Platform.isAndroid
       ? AndroidLaunchSource()
       : const NoLaunches();
+  final QrScanner qrScanner = Platform.isAndroid
+      ? const AndroidQrScanner()
+      : const NoQrScanner();
   runApp(
     TotalDropApp(
       settings: settings,
       launches: launches,
       keepAlive: keepAlive,
       background: background,
+      qrScanner: qrScanner,
       send: SendViewModel(
         repository: transfers,
         keepAlive: keepAlive,
@@ -82,6 +95,7 @@ class TotalDropApp extends StatelessWidget {
     required this.keepAlive,
     this.launches = const NoLaunches(),
     this.background = const NoBackgroundLimits(),
+    this.qrScanner = const NoQrScanner(),
   });
 
   final SettingsRepository settings;
@@ -93,6 +107,7 @@ class TotalDropApp extends StatelessWidget {
   /// that leaves the screen is known (#338).
   final WatchedKeepAlive keepAlive;
   final BackgroundAccess background;
+  final QrScanner qrScanner;
   late final _prompts = BackgroundPrompts(
     settings: settings,
     access: background,
@@ -107,7 +122,7 @@ class TotalDropApp extends StatelessWidget {
 
   Route<void> _receiveRoute() => MaterialPageRoute<void>(
     settings: const RouteSettings(name: receiveRoute),
-    builder: (_) => ReceiveView(viewModel: receive),
+    builder: (_) => ReceiveView(viewModel: receive, qrScanner: qrScanner),
   );
 
   @override

@@ -285,6 +285,10 @@ class AppLocalizationsFa extends AppLocalizations {
       'نشانی سرور معتبر نیست. باید با wss:// شروع شود.';
 
   @override
+  String get errorRateLimited =>
+      'تلاش‌ها بیش از حد پیاپی است؛ لحظه‌ای صبر کنید و دوباره امتحان کنید.';
+
+  @override
   String get errorConnect =>
       'اتصال به دستگاه دیگر ممکن نشد. مطمئن شوید هر دو دستگاه آنلاین هستند و دوباره تلاش کنید.';
 
@@ -367,7 +371,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'سرور هماهنگی، سرور رله و سرور STUN شرکت Cloudflare نشانی IP شما را می‌بینند، و وقتی مستقیم وصل می‌شوید دستگاه دیگر هم آن را می‌بیند (مگر اینکه حالت حریم خصوصی روشن باشد). هیچ‌کدام نام فایلها، محتوا یا کلیدها را نمی‌بینند و سرورهای ما هیچ گزارشی نگه نمی‌دارند. فایل‌ها هر وقت ممکن باشد مستقیما بین دستگاه‌ها جابجا می‌شوند و در غیر این صورت از سرور رله می‌گذرند؛ در هر دو حالت رمزگذاری سرتاسری دارند.';
+      'سرور هماهنگی، سرور رله و سرور STUN شرکت Cloudflare نشانی IP شما را می‌بینند، و وقتی مستقیم وصل می‌شوید دستگاه دیگر هم آن را می‌بیند (مگر اینکه حالت حریم خصوصی روشن باشد). هیچ‌کدام نام فایلها، محتوا یا کلیدها را نمی‌بینند. سرورهای ما خودشان هیچ گزارشی نگه نمی‌دارند، اما Cloudflare که آن‌ها را اجرا می‌کند، نمونه‌ای از درخواست‌ها را همراه با نشانی‌های IP به مدت دست‌کم 31 روز نگه می‌دارد. فایل‌ها هر وقت ممکن باشد مستقیما بین دستگاه‌ها جابجا می‌شوند و در غیر این صورت از سرور رله می‌گذرند؛ در هر دو حالت رمزگذاری سرتاسری دارند.';
 
   @override
   String get privacyMode => 'پنهان کردن نشانی من از دستگاه دیگر';
@@ -573,6 +577,10 @@ class AppLocalizationsFa extends AppLocalizations {
       'TotalDrop از قبل از بسته .pkg، .deb یا .rpm باز است، پس همان پنجره جلو آورده شد. هر بار فقط از یک بسته استفاده کنید: برای باز کردن این یکی، از آن پنجره خارج شوید.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'برخی موارد از Flatpak خوانده نمی‌شوند. آن‌ها را با «افزودن فایل» انتخاب کنید، یا این پنجره را ببندید و دوباره امتحان کنید.';
+
+  @override
   String get sendText => 'ارسال متن';
 
   @override
@@ -617,6 +625,10 @@ class AppLocalizationsFa extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'متن نوشته‌شده حفظ شد و از کلیپ‌بورد استفاده نشد.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'فایل‌های انتخاب‌شده حفظ شدند و از کلیپ‌بورد استفاده نشد.';
 
   @override
   String get sendTextShortened =>
@@ -681,4 +693,65 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'تنظیمات باتری';
+
+  @override
+  String get receiveScanQr => 'اسکن کد QR';
+
+  @override
+  String get receiveScanQrHint =>
+      'دوربین را به سمت کد QR روی صفحهٔ فرستنده بگیرید.';
+
+  @override
+  String get receiveCameraDenied =>
+      'دسترسی به دوربین مجاز نشد. همچنان می‌توانید کد را بنویسید یا جای‌گذاری کنید.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'دوربینی در این دستگاه در دسترس نیست. به جای آن کد را بنویسید یا جای‌گذاری کنید.';
+
+  @override
+  String get receiveWith => 'دریافت با TotalDrop';
+
+  @override
+  String get shareText => 'هم‌رسانی متن';
+
+  @override
+  String get openLink => 'باز کردن پیوند';
+
+  @override
+  String get openLinkTitle => 'این پیوند باز شود؟';
+
+  @override
+  String get openLinkBody => 'نشانی زیر در مرورگر شما باز می‌شود.';
+
+  @override
+  String get openLinkConfirm => 'باز کردن';
+
+  @override
+  String get openLinkFailed =>
+      'هیچ برنامه‌ای در این دستگاه نتوانست پیوند را باز کند.';
+
+  @override
+  String get settingsShortcut => 'میانبر صفحه‌کلید';
+
+  @override
+  String get settingsShortcutBody =>
+      'TotalDrop را از هر جا با متن آمادهٔ ارسالِ کلیپ‌بورد باز کنید. تا زمانی که کد نسازید چیزی ارسال نمی‌شود.';
+
+  @override
+  String get settingsShortcutUnset => 'تنظیم‌نشده';
+
+  @override
+  String get settingsShortcutSet => 'تنظیم میانبر';
+
+  @override
+  String get settingsShortcutChange => 'تغییر میانبر';
+
+  @override
+  String get settingsShortcutManual =>
+      'این میزکار میانبرهای برنامه را از اینجا تنظیم نمی‌کند. در تنظیمات میزکار یا مدیر پنجره، کلیدی را به این فرمان اختصاص دهید:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'این انتقال از سقف حجم سرور رلهٔ میزبانی‌شده بیشتر است. برای انتقال مستقیم حالت حریم خصوصی را خاموش کنید یا از رلهٔ خودمیزبان استفاده کنید.';
 }

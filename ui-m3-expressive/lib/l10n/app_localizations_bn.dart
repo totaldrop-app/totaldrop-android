@@ -275,6 +275,10 @@ class AppLocalizationsBn extends AppLocalizations {
       'সার্ভারের ঠিকানাটি বৈধ নয়। এটি wss:// দিয়ে শুরু হতে হবে।';
 
   @override
+  String get errorRateLimited =>
+      'খুব ঘন ঘন চেষ্টা করা হচ্ছে; একটু অপেক্ষা করে আবার চেষ্টা করুন।';
+
+  @override
   String get errorConnect =>
       'অন্য ডিভাইসের সঙ্গে সংযোগ করা যায়নি। দুটি ডিভাইসই অনলাইনে আছে কিনা দেখে আবার চেষ্টা করুন।';
 
@@ -359,7 +363,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'সংযোগকারী সার্ভার, রিলে সার্ভার ও Cloudflare-এর STUN সার্ভার আপনার IP ঠিকানা দেখে, আর সরাসরি সংযোগ হলে অন্য ডিভাইসও দেখে (গোপনীয়তা মোড চালু না থাকলে)। এদের কেউই ফাইলের নাম, বিষয়বস্তু বা কী দেখে না, আর আমাদের সার্ভার কোনো লগ রাখে না। সম্ভব হলে ফাইল সরাসরি ডিভাইসগুলোর মধ্যে যায়, না হলে রিলে সার্ভারের মধ্য দিয়ে; দুই ক্ষেত্রেই সেগুলো এন্ড-টু-এন্ড এনক্রিপ্টেড থাকে।';
+      'সংযোগকারী সার্ভার, রিলে সার্ভার ও Cloudflare-এর STUN সার্ভার আপনার IP ঠিকানা দেখে, আর সরাসরি সংযোগ হলে অন্য ডিভাইসও দেখে (গোপনীয়তা মোড চালু না থাকলে)। এদের কেউই ফাইলের নাম, বিষয়বস্তু বা কী দেখে না। আমাদের সার্ভার নিজে কোনো লগ রাখে না, তবে যে Cloudflare সেগুলো চালায়, সেটি IP ঠিকানাসহ অনুরোধের একটি নমুনা অন্তত 31 দিন রাখে। সম্ভব হলে ফাইল সরাসরি ডিভাইসগুলোর মধ্যে যায়, না হলে রিলে সার্ভারের মধ্য দিয়ে; দুই ক্ষেত্রেই সেগুলো এন্ড-টু-এন্ড এনক্রিপ্টেড থাকে।';
 
   @override
   String get privacyMode => 'অন্য ডিভাইস থেকে আমার ঠিকানা লুকান';
@@ -564,6 +568,10 @@ class AppLocalizationsBn extends AppLocalizations {
       'TotalDrop ইতিমধ্যে .pkg, .deb বা .rpm প্যাকেজ থেকে খোলা আছে, তাই সেই উইন্ডোটি সামনে আনা হয়েছে। একবারে একটি প্যাকেজ ব্যবহার করুন: এটি খুলতে সেই উইন্ডোটি বন্ধ করুন।';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'কিছু আইটেম Flatpak থেকে পড়া যাচ্ছে না। ফাইল যোগ করুন দিয়ে সেগুলো বেছে নিন, অথবা এই উইন্ডোটি বন্ধ করে আবার চেষ্টা করুন।';
+
+  @override
   String get sendText => 'লেখা পাঠান';
 
   @override
@@ -607,6 +615,10 @@ class AppLocalizationsBn extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'আগে লেখা লেখাটি রাখা হয়েছে, ক্লিপবোর্ড ব্যবহার করা হয়নি।';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'আগে বেছে নেওয়া ফাইলগুলো রাখা হয়েছে, ক্লিপবোর্ড ব্যবহার করা হয়নি।';
 
   @override
   String get sendTextShortened =>
@@ -671,4 +683,64 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'ব্যাটারি সেটিংস';
+
+  @override
+  String get receiveScanQr => 'QR কোড স্ক্যান করুন';
+
+  @override
+  String get receiveScanQrHint =>
+      'প্রেরকের স্ক্রিনে থাকা QR কোডের দিকে ক্যামেরা ধরুন।';
+
+  @override
+  String get receiveCameraDenied =>
+      'ক্যামেরার অনুমতি দেওয়া হয়নি। আপনি এখনও কোডটি টাইপ বা পেস্ট করতে পারেন।';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'এই ডিভাইসে কোনো ক্যামেরা পাওয়া যায়নি। বদলে কোডটি টাইপ বা পেস্ট করুন।';
+
+  @override
+  String get receiveWith => 'TotalDrop দিয়ে গ্রহণ করুন';
+
+  @override
+  String get shareText => 'লেখা শেয়ার করুন';
+
+  @override
+  String get openLink => 'লিঙ্ক খুলুন';
+
+  @override
+  String get openLinkTitle => 'এই লিঙ্কটি খুলবেন?';
+
+  @override
+  String get openLinkBody => 'নিচের ঠিকানাটি আপনার ব্রাউজারে খুলবে।';
+
+  @override
+  String get openLinkConfirm => 'খুলুন';
+
+  @override
+  String get openLinkFailed => 'এই ডিভাইসের কোনো অ্যাপ লিঙ্কটি খুলতে পারেনি।';
+
+  @override
+  String get settingsShortcut => 'কীবোর্ড শর্টকাট';
+
+  @override
+  String get settingsShortcutBody =>
+      'যেকোনো জায়গা থেকে ক্লিপবোর্ডের লেখা পাঠানোর জন্য প্রস্তুত রেখে TotalDrop খুলুন। আপনি কোড তৈরি না করা পর্যন্ত কিছু পাঠানো হয় না।';
+
+  @override
+  String get settingsShortcutUnset => 'সেট করা নেই';
+
+  @override
+  String get settingsShortcutSet => 'শর্টকাট সেট করুন';
+
+  @override
+  String get settingsShortcutChange => 'শর্টকাট বদলান';
+
+  @override
+  String get settingsShortcutManual =>
+      'এই ডেস্কটপ এখান থেকে অ্যাপের শর্টকাট সেট করে না। আপনার ডেস্কটপ বা উইন্ডো ম্যানেজারের সেটিংসে একটি কী যুক্ত করুন:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'এই স্থানান্তরটি হোস্টেড রিলের আকারের সীমা ছাড়িয়ে গেছে। সরাসরি স্থানান্তরের জন্য গোপনীয়তা মোড বন্ধ করুন অথবা স্ব-হোস্টেড রিলে ব্যবহার করুন।';
 }

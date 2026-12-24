@@ -289,6 +289,10 @@ class AppLocalizationsEl extends AppLocalizations {
       'Η διεύθυνση του διακομιστή δεν είναι έγκυρη. Πρέπει να ξεκινά με wss://.';
 
   @override
+  String get errorRateLimited =>
+      'Πάρα πολλές προσπάθειες σε σύντομο χρόνο· περιμένετε λίγο και δοκιμάστε ξανά.';
+
+  @override
   String get errorConnect =>
       'Δεν ήταν δυνατή η σύνδεση με την άλλη συσκευή. Βεβαιωθείτε ότι και οι δύο συσκευές είναι συνδεδεμένες και δοκιμάστε ξανά.';
 
@@ -374,7 +378,7 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'Ο διακομιστής συνάντησης, ο διακομιστής αναμετάδοσης και ο διακομιστής STUN της Cloudflare βλέπουν τη διεύθυνση IP σας, όπως και η άλλη συσκευή όταν συνδέεστε απευθείας (εκτός αν η λειτουργία απορρήτου είναι ενεργή). Κανένας τους δεν βλέπει ονόματα αρχείων, περιεχόμενο ή κλειδιά, και οι διακομιστές μας δεν κρατούν αρχεία καταγραφής. Τα αρχεία πηγαίνουν απευθείας μεταξύ των συσκευών όταν είναι δυνατό, αλλιώς μέσω του διακομιστή αναμετάδοσης· σε κάθε περίπτωση είναι κρυπτογραφημένα από άκρο σε άκρο.';
+      'Ο διακομιστής συνάντησης, ο διακομιστής αναμετάδοσης και ο διακομιστής STUN της Cloudflare βλέπουν τη διεύθυνση IP σας, όπως και η άλλη συσκευή όταν συνδέεστε απευθείας (εκτός αν η λειτουργία απορρήτου είναι ενεργή). Κανένας τους δεν βλέπει ονόματα αρχείων, περιεχόμενο ή κλειδιά. Οι διακομιστές μας δεν κρατούν δικά τους αρχεία καταγραφής, αλλά η Cloudflare, που τους λειτουργεί, κρατά ένα δείγμα των αιτημάτων με διευθύνσεις IP για τουλάχιστον 31 ημέρες. Τα αρχεία πηγαίνουν απευθείας μεταξύ των συσκευών όταν είναι δυνατό, αλλιώς μέσω του διακομιστή αναμετάδοσης· σε κάθε περίπτωση είναι κρυπτογραφημένα από άκρο σε άκρο.';
 
   @override
   String get privacyMode => 'Απόκρυψη της διεύθυνσής μου από την άλλη συσκευή';
@@ -584,6 +588,10 @@ class AppLocalizationsEl extends AppLocalizations {
       'Το TotalDrop είναι ήδη ανοιχτό από το πακέτο .pkg, .deb ή .rpm, οπότε εκείνο το παράθυρο ήρθε μπροστά. Χρησιμοποιείτε ένα πακέτο τη φορά: κλείστε εκείνο το παράθυρο για να ανοίξετε αυτό.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'Δεν είναι δυνατή η ανάγνωση ορισμένων στοιχείων από το Flatpak. Επιλέξτε τα με την Προσθήκη αρχείων ή κλείστε αυτό το παράθυρο και δοκιμάστε ξανά.';
+
+  @override
   String get sendText => 'Αποστολή κειμένου';
 
   @override
@@ -628,6 +636,10 @@ class AppLocalizationsEl extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'Το κείμενο που έχει ήδη γραφτεί διατηρήθηκε· το πρόχειρο δεν χρησιμοποιήθηκε.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'Τα αρχεία που έχουν ήδη επιλεγεί διατηρήθηκαν· το πρόχειρο δεν χρησιμοποιήθηκε.';
 
   @override
   String get sendTextShortened =>
@@ -693,4 +705,66 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'Ρυθμίσεις μπαταρίας';
+
+  @override
+  String get receiveScanQr => 'Σάρωση κωδικού QR';
+
+  @override
+  String get receiveScanQrHint =>
+      'Στρέψτε την κάμερα στον κωδικό QR στην οθόνη του αποστολέα.';
+
+  @override
+  String get receiveCameraDenied =>
+      'Δεν επιτράπηκε η πρόσβαση στην κάμερα. Μπορείτε ακόμη να πληκτρολογήσετε ή να επικολλήσετε τον κωδικό.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'Δεν υπάρχει διαθέσιμη κάμερα σε αυτήν τη συσκευή. Πληκτρολογήστε ή επικολλήστε τον κωδικό.';
+
+  @override
+  String get receiveWith => 'Λήψη με το TotalDrop';
+
+  @override
+  String get shareText => 'Κοινοποίηση κειμένου';
+
+  @override
+  String get openLink => 'Άνοιγμα συνδέσμου';
+
+  @override
+  String get openLinkTitle => 'Άνοιγμα αυτού του συνδέσμου;';
+
+  @override
+  String get openLinkBody =>
+      'Η παρακάτω διεύθυνση θα ανοίξει στο πρόγραμμα περιήγησής σας.';
+
+  @override
+  String get openLinkConfirm => 'Άνοιγμα';
+
+  @override
+  String get openLinkFailed =>
+      'Καμία εφαρμογή σε αυτήν τη συσκευή δεν μπόρεσε να ανοίξει τον σύνδεσμο.';
+
+  @override
+  String get settingsShortcut => 'Συντόμευση πληκτρολογίου';
+
+  @override
+  String get settingsShortcutBody =>
+      'Ανοίξτε το TotalDrop από οπουδήποτε με το κείμενο του προχείρου έτοιμο για αποστολή. Τίποτα δεν αποστέλλεται μέχρι να δημιουργήσετε κωδικό.';
+
+  @override
+  String get settingsShortcutUnset => 'Δεν έχει οριστεί';
+
+  @override
+  String get settingsShortcutSet => 'Ορισμός συντόμευσης';
+
+  @override
+  String get settingsShortcutChange => 'Αλλαγή συντόμευσης';
+
+  @override
+  String get settingsShortcutManual =>
+      'Αυτό το περιβάλλον εργασίας δεν ορίζει συντομεύσεις εφαρμογών από εδώ. Αντιστοιχίστε ένα πλήκτρο στις ρυθμίσεις του περιβάλλοντος ή του διαχειριστή παραθύρων στην εντολή:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'Αυτή η μεταφορά υπερβαίνει το όριο μεγέθους του φιλοξενούμενου αναμεταδότη. Απενεργοποιήστε τη λειτουργία απορρήτου για απευθείας μεταφορά ή χρησιμοποιήστε δικό σας αναμεταδότη.';
 }

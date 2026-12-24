@@ -4,6 +4,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totaldrop/l10n/app_localizations.dart';
+import 'package:totaldrop/src/rust/frb_generated.dart';
 import 'package:totaldrop/ui/core/theme.dart';
 import 'package:totaldrop/ui/home/home_view.dart';
 import 'package:totaldrop/ui/receive/receive_view.dart';
@@ -13,14 +14,25 @@ import 'package:totaldrop/ui/send/send_view_model.dart';
 
 import 'fakes.dart';
 
+class _Rust implements RustLibApi {
+  @override
+  String crateApiL10NRevealControls({required String name}) => name;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 /// Icon buttons follow Material 3 Expressive (ADR 0011, #257): round at
 /// rest and a rounded square while pressed, as on Android 16's own
 /// interface on Pixel. Size, tap target and label stay those of Material 3.
 /// Each of the app's icon buttons is pressed where it really sits: the
 /// app bar, the code field's suffix, a file row's trailing slot and the
-/// back arrow of a pushed screen. The code field and the file row
-/// rebuild the icon button theme in material_ui 1.8.0 (#259).
+/// back arrow of a pushed screen. material_ui 1.14.0 preserves the
+/// expressive variant via IconButtonTheme.variantOf inside InputDecorator
+/// and ListTile without a wrapper (#259).
 void main() {
+  setUpAll(() => RustLib.initMock(api: _Rust()));
+
   Widget app(Widget home, {bool reduced = false, Brightness? brightness}) =>
       MediaQuery(
         data: MediaQueryData(disableAnimations: reduced),
@@ -47,6 +59,8 @@ void main() {
     ),
     // The app bar's back arrow, on a screen pushed as the app pushes them.
     'Back': () => const _Pushed(),
+    // The close button inside a DialogRoute, matching QrCodeView.
+    'Close': () => const _DialogClose(),
   };
 
   for (final MapEntry(key: label, value: view) in views.entries) {
@@ -111,8 +125,8 @@ void main() {
   });
 
   test('the theme opts icon buttons in; nothing else has a variant', () {
-    // In material_ui 1.8.0 only IconButtonThemeData takes a StyleVariant,
-    // so the rest of the app stays on Material 3 (ADR 0011).
+    // Only IconButtonThemeData opts into material3Expressive; the other
+    // button themes remain unset (ADR 0011).
     final theme = buildTheme(fallbackScheme(Brightness.light));
     expect(theme.iconButtonTheme.variant, StyleVariant.material3Expressive);
   });
@@ -131,7 +145,7 @@ ShapeBorder? shapeOf(WidgetTester tester, Finder button) =>
     materialOf(tester, button).shape;
 
 StyleVariant? variantOf(WidgetTester tester, Finder button) =>
-    IconButtonTheme.of(tester.element(button)).variant;
+    IconButtonTheme.variantOf(tester.element(button));
 
 /// Pushes a screen with an app bar on its first frame, so the app bar
 /// shows the back arrow.
@@ -151,6 +165,39 @@ class _PushedState extends State<_Pushed> {
         context,
         MaterialPageRoute<void>(
           builder: (_) => Scaffold(appBar: AppBar(title: const Text('Next'))),
+        ),
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => const Scaffold();
+}
+
+/// Opens a DialogRoute containing a CloseButton, matching QrCodeView's
+/// enlarged QR dialog.
+class _DialogClose extends StatefulWidget {
+  const _DialogClose();
+
+  @override
+  State<_DialogClose> createState() => _DialogCloseState();
+}
+
+class _DialogCloseState extends State<_DialogClose> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Navigator.push<void>(
+        context,
+        DialogRoute<void>(
+          context: context,
+          builder: (dialogContext) => Dialog(
+            child: Align(
+              alignment: AlignmentDirectional.topEnd,
+              child: CloseButton(onPressed: () => Navigator.pop(dialogContext)),
+            ),
+          ),
         ),
       );
     });

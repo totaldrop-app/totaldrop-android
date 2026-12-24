@@ -266,6 +266,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get errorBadServer => '서버 주소가 유효하지 않습니다. \'wss://\'로 시작해야 합니다.';
 
   @override
+  String get errorRateLimited => '너무 자주 시도했습니다. 잠시 기다렸다가 다시 시도하세요.';
+
+  @override
   String get errorConnect =>
       '다른 기기에 연결할 수 없습니다. 두 기기가 모두 온라인 상태인지 확인하고 다시 시도하세요.';
 
@@ -342,7 +345,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      '중개 서버, 릴레이, Cloudflare의 STUN 서버는 내 IP 주소를 볼 수 있으며, 직접 연결할 때는 상대 기기도 볼 수 있습니다(개인정보 보호 모드가 켜져 있지 않은 경우). 이들 중 어느 것도 파일 이름, 내용, 키를 볼 수 없으며, 저희 서버는 로그를 남기지 않습니다. 파일은 가능하면 기기 간에 직접 전송되고, 그렇지 않으면 릴레이를 거칩니다. 어느 경우든 종단간 암호화됩니다.';
+      '중개 서버, 릴레이, Cloudflare의 STUN 서버는 내 IP 주소를 볼 수 있으며, 직접 연결할 때는 상대 기기도 볼 수 있습니다(개인정보 보호 모드가 켜져 있지 않은 경우). 이들 중 어느 것도 파일 이름, 내용, 키를 볼 수 없습니다. 저희 서버는 자체 로그를 남기지 않지만, 서버를 운영하는 Cloudflare는 IP 주소가 포함된 요청 표본을 최소 31일 동안 보관합니다. 파일은 가능하면 기기 간에 직접 전송되고, 그렇지 않으면 릴레이를 거칩니다. 어느 경우든 종단간 암호화됩니다.';
 
   @override
   String get privacyMode => '상대 기기에 내 주소 숨기기';
@@ -539,6 +542,10 @@ class AppLocalizationsKo extends AppLocalizations {
       'TotalDrop이 이미 .pkg, .deb 또는 .rpm 패키지로 열려 있어 그 창을 앞으로 가져왔습니다. 패키지는 한 번에 하나만 사용하세요. 이 패키지를 열려면 그 창을 종료하세요.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'Flatpak에서는 일부 항목을 읽을 수 없습니다. 파일 추가로 선택하거나 이 창을 닫고 다시 시도하세요.';
+
+  @override
   String get sendText => '텍스트 보내기';
 
   @override
@@ -579,6 +586,9 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get sendClipboardKept => '이미 입력한 텍스트는 그대로 두었으며 클립보드는 사용하지 않았습니다.';
+
+  @override
+  String get sendClipboardFilesKept => '이미 선택한 파일은 그대로 두었으며 클립보드는 사용하지 않았습니다.';
 
   @override
   String get sendTextShortened => '텍스트의 앞부분만 표시됩니다. 전체가 전송됩니다.';
@@ -639,4 +649,63 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => '배터리 설정';
+
+  @override
+  String get receiveScanQr => 'QR 코드 스캔';
+
+  @override
+  String get receiveScanQrHint => '보내는 사람의 화면에 있는 QR 코드에 카메라를 비추세요.';
+
+  @override
+  String get receiveCameraDenied =>
+      '카메라 접근이 허용되지 않았습니다. 코드를 직접 입력하거나 붙여넣을 수 있습니다.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      '이 기기에서 사용할 수 있는 카메라가 없습니다. 대신 코드를 입력하거나 붙여넣으세요.';
+
+  @override
+  String get receiveWith => 'TotalDrop으로 받기';
+
+  @override
+  String get shareText => '텍스트 공유';
+
+  @override
+  String get openLink => '링크 열기';
+
+  @override
+  String get openLinkTitle => '이 링크를 여시겠습니까?';
+
+  @override
+  String get openLinkBody => '아래 주소가 브라우저에서 열립니다.';
+
+  @override
+  String get openLinkConfirm => '열기';
+
+  @override
+  String get openLinkFailed => '이 기기에서 링크를 열 수 있는 앱이 없습니다.';
+
+  @override
+  String get settingsShortcut => '키보드 단축키';
+
+  @override
+  String get settingsShortcutBody =>
+      '어디서든 클립보드의 텍스트를 바로 보낼 수 있게 채운 상태로 TotalDrop을 엽니다. 코드를 만들기 전까지는 아무것도 전송되지 않습니다.';
+
+  @override
+  String get settingsShortcutUnset => '설정 안 됨';
+
+  @override
+  String get settingsShortcutSet => '단축키 설정';
+
+  @override
+  String get settingsShortcutChange => '단축키 변경';
+
+  @override
+  String get settingsShortcutManual =>
+      '이 데스크톱에서는 여기서 앱 단축키를 설정할 수 없습니다. 데스크톱이나 창 관리자 설정에서 다음 명령에 키를 지정하세요:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      '이 전송은 호스팅 릴레이 크기 제한을 초과합니다. 직접 전송하려면 개인정보 보호 모드를 끄거나 자체 호스팅 릴레이를 사용하세요.';
 }

@@ -51,7 +51,7 @@ jobs:
         with:
           name: android-fdroid-apk-x86_64
           path: |
-            ${{ runner.temp }}/dist-fdroid-apk-x86_64/totaldrop-fdroid-0.3.0-beta.6-x86_64.apk
+            ${{ runner.temp }}/dist-fdroid-apk-x86_64/totaldrop-fdroid-0.4.0-beta.1-x86_64.apk
             ${{ runner.temp }}/dist-fdroid-apk-x86_64/SHA256SUMS
           if-no-files-found: error
       # Real compiled & signed release artifacts receive Sigstore OIDC build provenance

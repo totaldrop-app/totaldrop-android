@@ -23,25 +23,50 @@ Locale resolveLocale(List<Locale>? preferred, Iterable<Locale> supported) {
   return tags[chosen] ?? const Locale('en');
 }
 
+/// The localized strings and explicit direction for a safety-critical key
+/// (#509, #674). Calls [rust.needsEnglish] once and returns English strings
+/// with [TextDirection.ltr] while its translation is an unreviewed draft, or
+/// the screen's own localization with `null` direction once reviewed.
+(AppLocalizations, TextDirection?) safeL10nWithDirection(
+  BuildContext context,
+  String key,
+) {
+  final tag = Localizations.localeOf(context).toLanguageTag();
+  if (rust.needsEnglish(tag: tag, key: key)) {
+    return (lookupAppLocalizations(const Locale('en')), TextDirection.ltr);
+  }
+  return (AppLocalizations.of(context), null);
+}
+
 /// The app's strings, except that a safety-critical string (verification,
 /// a wrong code, accept or decline) comes in English while its translation
 /// in this language is an unreviewed draft.
-AppLocalizations safeL10n(BuildContext context, String key) {
-  final tag = Localizations.localeOf(context).toLanguageTag();
-  if (rust.needsEnglish(tag: tag, key: key)) {
-    return lookupAppLocalizations(const Locale('en'));
-  }
-  return AppLocalizations.of(context);
-}
+AppLocalizations safeL10n(BuildContext context, String key) =>
+    safeL10nWithDirection(context, key).$1;
+
+/// Left-to-right when [safeL10n] falls back to English (#509), null when
+/// the language's own translation is shown so it keeps the screen's
+/// direction.
+TextDirection? safeDirection(BuildContext context, String key) =>
+    safeL10nWithDirection(context, key).$2;
 
 /// Whether some text in the current language is an unreviewed draft.
 bool hasDraftTranslation(BuildContext context) => rust.hasDraftTranslation(
   tag: Localizations.localeOf(context).toLanguageTag(),
 );
 
-/// A name from the other side with hidden direction and control characters
-/// shown, not obeyed.
-String revealControls(String name) => rust.revealControls(name: name);
+bool _isPrintableAscii(String s) {
+  for (var i = 0; i < s.length; i++) {
+    final c = s.codeUnitAt(i);
+    if (c < 0x20 || c > 0x7E) return false;
+  }
+  return true;
+}
+
+/// A file name with hidden direction and control characters shown, not obeyed.
+/// Printable ASCII (`0x20..0x7E`) holds none of them and skips the bridge.
+String revealControls(String name) =>
+    _isPrintableAscii(name) ? name : rust.revealControls(name: name);
 
 /// A text as it is shown (#326): hidden characters named, at most
 /// `SHOWN_CHARS` characters. The last answer is kept: a screen asks again
@@ -55,6 +80,25 @@ rust.ShownText shownText(String text) {
 }
 
 (String, rust.ShownText)? _lastShown;
+
+/// Drops the cached shown text and parsed URL so plaintext secrets are not
+/// retained after leaving or resetting a transfer (#757).
+void clearShownTextCache() {
+  _lastShown = null;
+  _lastWebUrl = null;
+}
+
+/// Normalized ASCII `http://` or `https://` URL when [text] is a single safe
+/// web link (#53), or `null` otherwise.
+String? singleWebUrl(String text) {
+  final last = _lastWebUrl;
+  if (last != null && identical(last.$1, text)) return last.$2;
+  final url = rust.singleWebUrl(text: text);
+  _lastWebUrl = (text, url);
+  return url;
+}
+
+(String, String?)? _lastWebUrl;
 
 /// The locale for numbers: the device's region (its first locale, so a
 /// device set to en-DE writes "1,5 MB"), or the app language when intl
@@ -126,11 +170,50 @@ String formatPercent(
 int wholePercent(int done, int total) =>
     total <= 0 ? 0 : (done * 100 ~/ total).clamp(0, 100);
 
-/// A value from outside the translation (a version, a folder) placed in a
-/// sentence. Isolated, it keeps its own direction in a right-to-left
-/// language: "0.2.0-beta.2" would otherwise show as "beta.2-0.2.0".
-/// Translations never contain these characters; only the code adds them.
+/// A value from outside the translation (a version, a folder, a byte size)
+/// placed in a sentence or label. Isolated, it keeps its own direction in a
+/// right-to-left language: "0.2.0-beta.2" would otherwise show as
+/// "beta.2-0.2.0", and "1 B" as "B 1" (#493). Translations never contain
+/// these characters; only the code adds them.
 String isolate(String value) => '\u2068$value\u2069';
+
+final _strongLetter = RegExp(r'^\p{L}$', unicode: true);
+
+// Approximation of Bidi_Class R/AL covering the app's RTL scripts.
+bool _isRtlScript(int rune) =>
+    (rune >= 0x0590 && rune <= 0x08FF) ||
+    (rune >= 0xFB1D && rune <= 0xFDFF) ||
+    (rune >= 0xFE70 && rune <= 0xFEFF) ||
+    (rune >= 0x10800 && rune <= 0x10FFF) ||
+    (rune >= 0x1E800 && rune <= 0x1EEFF);
+
+/// Direction of [text] from its first strong character outside isolate spans
+/// (Unicode UAX #9 rules P2–P3), defaulting to left to right when [text] has
+/// no strong character (#493). Digits, emoji, and punctuation in every script
+/// are weak or neutral, so `"0 Rapport.pdf"` and `"٠٫٥ Report.pdf"` stay left
+/// to right while `"📄 تقرير.pdf"` lays out right to left. Isolate spans and
+/// LRM/RLM/ALM marks are handled for full UAX #9 compliance even if a caller
+/// passes raw text that did not go through [revealControls].
+TextDirection firstStrongDirection(String text) {
+  var isolateDepth = 0;
+  for (final rune in text.runes) {
+    if (rune >= 0x2066 && rune <= 0x2068) {
+      isolateDepth += 1;
+      continue;
+    }
+    if (rune == 0x2069) {
+      if (isolateDepth > 0) isolateDepth -= 1;
+      continue;
+    }
+    if (isolateDepth > 0) continue;
+    if (rune == 0x200E) return TextDirection.ltr;
+    if (rune == 0x200F || rune == 0x061C) return TextDirection.rtl;
+    if (_strongLetter.hasMatch(String.fromCharCode(rune))) {
+      return _isRtlScript(rune) ? TextDirection.rtl : TextDirection.ltr;
+    }
+  }
+  return TextDirection.ltr;
+}
 
 /// Invisible format characters a code can pick up when it is copied, as
 /// inclusive ranges: the soft hyphen, the Arabic letter mark, the zero-width
@@ -186,6 +269,50 @@ class LtrEnglish extends StatelessWidget {
         excludeSemantics: true,
         child: Text(text, style: style, textAlign: textAlign),
       ),
+    );
+  }
+}
+
+/// Renders a safety-critical [text] with [textDirection] and, when
+/// [textDirection] is [TextDirection.ltr] (an English fallback in an
+/// unreviewed locale), attaches an English [LocaleStringAttribute] so
+/// TalkBack speaks it with an English voice instead of the screen's RTL
+/// voice (#674).
+class SafeText extends StatelessWidget {
+  const SafeText(
+    this.text, {
+    super.key,
+    this.textDirection,
+    this.style,
+    this.textAlign,
+  });
+
+  final String text;
+  final TextDirection? textDirection;
+  final TextStyle? style;
+  final TextAlign? textAlign;
+
+  @override
+  Widget build(BuildContext context) {
+    final child = Text(
+      text,
+      style: style,
+      textAlign: textAlign,
+      textDirection: textDirection,
+    );
+    if (textDirection != TextDirection.ltr) return child;
+    return Semantics(
+      attributedLabel: AttributedString(
+        text,
+        attributes: [
+          LocaleStringAttribute(
+            range: TextRange(start: 0, end: text.length),
+            locale: const Locale('en'),
+          ),
+        ],
+      ),
+      excludeSemantics: true,
+      child: child,
     );
   }
 }

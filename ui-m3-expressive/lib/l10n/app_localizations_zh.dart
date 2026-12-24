@@ -263,6 +263,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get errorBadServer => '服务器地址无效。必须以 wss:// 开头。';
 
   @override
+  String get errorRateLimited => '尝试过于频繁，请稍等片刻再试。';
+
+  @override
   String get errorConnect => '无法连接到另一台设备。请确认两台设备都已联网，然后重试。';
 
   @override
@@ -334,7 +337,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      '中介服务器、中继服务器和 Cloudflare 的 STUN 服务器会看到你的 IP 地址；直接连接时，对方设备也会看到（除非开启了隐私模式）。它们都看不到文件名、文件内容或密钥，我们的服务器也不保留日志。文件尽可能在设备之间直接传输，否则经由中继服务器；无论哪种方式都是端到端加密的。';
+      '中介服务器、中继服务器和 Cloudflare 的 STUN 服务器会看到你的 IP 地址；直接连接时，对方设备也会看到（除非开启了隐私模式）。它们都看不到文件名、文件内容或密钥。我们的服务器自身不保留日志，但运行这些服务器的 Cloudflare 会将带有 IP 地址的请求样本保留至少 31 天。文件尽可能在设备之间直接传输，否则经由中继服务器；无论哪种方式都是端到端加密的。';
 
   @override
   String get privacyMode => '向对方设备隐藏我的地址';
@@ -530,6 +533,10 @@ class AppLocalizationsZh extends AppLocalizations {
       'TotalDrop 已从 .pkg、.deb 或 .rpm 软件包打开，因此已将该窗口带到前台。请一次只使用一个软件包：要打开这个，请先退出那个窗口。';
 
   @override
+  String get sendFlatpakUnreadable =>
+      '无法从 Flatpak 读取某些项目。请通过“添加文件”选择它们，或关闭此窗口后重试。';
+
+  @override
   String get sendText => '发送文本';
 
   @override
@@ -569,6 +576,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get sendClipboardKept => '已输入的文本保持不变，未使用剪贴板。';
+
+  @override
+  String get sendClipboardFilesKept => '已选的文件保持不变，未使用剪贴板。';
 
   @override
   String get sendTextShortened => '只显示文本的开头，发送的是全文。';
@@ -629,6 +639,62 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => '电池设置';
+
+  @override
+  String get receiveScanQr => '扫描二维码';
+
+  @override
+  String get receiveScanQrHint => '将相机对准发送方屏幕上的二维码。';
+
+  @override
+  String get receiveCameraDenied => '未允许访问相机。您仍可输入或粘贴代码。';
+
+  @override
+  String get receiveCameraUnavailable => '此设备没有可用相机。请改为输入或粘贴代码。';
+
+  @override
+  String get receiveWith => '用 TotalDrop 接收';
+
+  @override
+  String get shareText => '分享文本';
+
+  @override
+  String get openLink => '打开链接';
+
+  @override
+  String get openLinkTitle => '打开此链接？';
+
+  @override
+  String get openLinkBody => '下方地址将在浏览器中打开。';
+
+  @override
+  String get openLinkConfirm => '打开';
+
+  @override
+  String get openLinkFailed => '此设备上没有应用可以打开该链接。';
+
+  @override
+  String get settingsShortcut => '键盘快捷键';
+
+  @override
+  String get settingsShortcutBody =>
+      '在任何位置打开 TotalDrop，剪贴板中的文字已准备好发送。在你创建代码前不会发送任何内容。';
+
+  @override
+  String get settingsShortcutUnset => '未设置';
+
+  @override
+  String get settingsShortcutSet => '设置快捷键';
+
+  @override
+  String get settingsShortcutChange => '更改快捷键';
+
+  @override
+  String get settingsShortcutManual => '当前桌面不支持在此处设置应用快捷键。请在桌面或窗口管理器设置中将按键绑定到：';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      '此次传输超出了托管中继的大小限制。请关闭隐私模式以进行直连传输，或使用自建中继。';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -889,6 +955,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get errorBadServer => '服务器地址无效。必须以 wss:// 开头。';
 
   @override
+  String get errorRateLimited => '尝试过于频繁，请稍等片刻再试。';
+
+  @override
   String get errorConnect => '无法连接到另一台设备。请确认两台设备都已联网，然后重试。';
 
   @override
@@ -960,7 +1029,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get settingsPrivacyBody =>
-      '中介服务器、中继服务器和 Cloudflare 的 STUN 服务器会看到你的 IP 地址；直接连接时，对方设备也会看到（除非开启了隐私模式）。它们都看不到文件名、文件内容或密钥，我们的服务器也不保留日志。文件尽可能在设备之间直接传输，否则经由中继服务器；无论哪种方式都是端到端加密的。';
+      '中介服务器、中继服务器和 Cloudflare 的 STUN 服务器会看到你的 IP 地址；直接连接时，对方设备也会看到（除非开启了隐私模式）。它们都看不到文件名、文件内容或密钥。我们的服务器自身不保留日志，但运行这些服务器的 Cloudflare 会将带有 IP 地址的请求样本保留至少 31 天。文件尽可能在设备之间直接传输，否则经由中继服务器；无论哪种方式都是端到端加密的。';
 
   @override
   String get privacyMode => '向对方设备隐藏我的地址';
@@ -1156,6 +1225,10 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
       'TotalDrop 已从 .pkg、.deb 或 .rpm 软件包打开，因此已将该窗口带到前台。请一次只使用一个软件包：要打开这个，请先退出那个窗口。';
 
   @override
+  String get sendFlatpakUnreadable =>
+      '无法从 Flatpak 读取某些项目。请通过“添加文件”选择它们，或关闭此窗口后重试。';
+
+  @override
   String get sendText => '发送文本';
 
   @override
@@ -1195,6 +1268,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get sendClipboardKept => '已输入的文本保持不变，未使用剪贴板。';
+
+  @override
+  String get sendClipboardFilesKept => '已选的文件保持不变，未使用剪贴板。';
 
   @override
   String get sendTextShortened => '只显示文本的开头，发送的是全文。';
@@ -1255,6 +1331,62 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get settingsBackgroundOpen => '电池设置';
+
+  @override
+  String get receiveScanQr => '扫描二维码';
+
+  @override
+  String get receiveScanQrHint => '将相机对准发送方屏幕上的二维码。';
+
+  @override
+  String get receiveCameraDenied => '未允许访问相机。您仍可输入或粘贴代码。';
+
+  @override
+  String get receiveCameraUnavailable => '此设备没有可用相机。请改为输入或粘贴代码。';
+
+  @override
+  String get receiveWith => '用 TotalDrop 接收';
+
+  @override
+  String get shareText => '分享文本';
+
+  @override
+  String get openLink => '打开链接';
+
+  @override
+  String get openLinkTitle => '打开此链接？';
+
+  @override
+  String get openLinkBody => '下方地址将在浏览器中打开。';
+
+  @override
+  String get openLinkConfirm => '打开';
+
+  @override
+  String get openLinkFailed => '此设备上没有应用可以打开该链接。';
+
+  @override
+  String get settingsShortcut => '键盘快捷键';
+
+  @override
+  String get settingsShortcutBody =>
+      '在任何位置打开 TotalDrop，剪贴板中的文字已准备好发送。在你创建代码前不会发送任何内容。';
+
+  @override
+  String get settingsShortcutUnset => '未设置';
+
+  @override
+  String get settingsShortcutSet => '设置快捷键';
+
+  @override
+  String get settingsShortcutChange => '更改快捷键';
+
+  @override
+  String get settingsShortcutManual => '当前桌面不支持在此处设置应用快捷键。请在桌面或窗口管理器设置中将按键绑定到：';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      '此次传输超出了托管中继的大小限制。请关闭隐私模式以进行直连传输，或使用自建中继。';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -1514,6 +1646,9 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get errorBadServer => '伺服器位址無效。必須以 wss:// 開頭。';
 
   @override
+  String get errorRateLimited => '嘗試過於頻繁，請稍候片刻再試。';
+
+  @override
   String get errorConnect => '無法連線到另一部裝置。請確認兩部裝置都已連上網路，然後再試一次。';
 
   @override
@@ -1585,7 +1720,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get settingsPrivacyBody =>
-      '中介伺服器、中繼伺服器和 Cloudflare 的 STUN 伺服器會看到你的 IP 位址；直接連線時，對方裝置也會看到（除非開啟了隱私模式）。它們都看不到檔案名稱、檔案內容或金鑰，我們的伺服器也不保留記錄。檔案會盡可能在裝置之間直接傳輸，否則經由中繼伺服器；無論哪種方式都是端對端加密。';
+      '中介伺服器、中繼伺服器和 Cloudflare 的 STUN 伺服器會看到你的 IP 位址；直接連線時，對方裝置也會看到（除非開啟了隱私模式）。它們都看不到檔案名稱、檔案內容或金鑰。我們的伺服器自身不保留記錄，但執行這些伺服器的 Cloudflare 會將帶有 IP 位址的要求樣本保留至少 31 天。檔案會盡可能在裝置之間直接傳輸，否則經由中繼伺服器；無論哪種方式都是端對端加密。';
 
   @override
   String get privacyMode => '對另一部裝置隱藏我的位址';
@@ -1781,6 +1916,10 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
       'TotalDrop 已從 .pkg、.deb 或 .rpm 套件開啟，因此已將該視窗帶到前景。請一次只使用一個套件：要開啟這個，請先結束那個視窗。';
 
   @override
+  String get sendFlatpakUnreadable =>
+      '無法從 Flatpak 讀取某些項目。請透過「新增檔案」選擇它們，或關閉此視窗後再試一次。';
+
+  @override
   String get sendText => '傳送文字';
 
   @override
@@ -1820,6 +1959,9 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get sendClipboardKept => '已輸入的文字保持不變，未使用剪貼簿。';
+
+  @override
+  String get sendClipboardFilesKept => '已選的檔案保持不變，未使用剪貼簿。';
 
   @override
   String get sendTextShortened => '只顯示文字的開頭，傳送的是全文。';
@@ -1880,4 +2022,61 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get settingsBackgroundOpen => '電池設定';
+
+  @override
+  String get receiveScanQr => '掃描 QR 碼';
+
+  @override
+  String get receiveScanQrHint => '將相機對準傳送者畫面上的 QR 碼。';
+
+  @override
+  String get receiveCameraDenied => '未允許存取相機。您仍可輸入或貼上代碼。';
+
+  @override
+  String get receiveCameraUnavailable => '此裝置沒有可用的相機。請改為輸入或貼上代碼。';
+
+  @override
+  String get receiveWith => '以 TotalDrop 接收';
+
+  @override
+  String get shareText => '分享文字';
+
+  @override
+  String get openLink => '開啟連結';
+
+  @override
+  String get openLinkTitle => '要開啟此連結嗎？';
+
+  @override
+  String get openLinkBody => '下方網址將在瀏覽器中開啟。';
+
+  @override
+  String get openLinkConfirm => '開啟';
+
+  @override
+  String get openLinkFailed => '此裝置上沒有應用程式可開啟該連結。';
+
+  @override
+  String get settingsShortcut => '鍵盤快捷鍵';
+
+  @override
+  String get settingsShortcutBody =>
+      '在任何位置開啟 TotalDrop，剪貼簿中的文字已準備好傳送。在你建立代碼前不會傳送任何內容。';
+
+  @override
+  String get settingsShortcutUnset => '未設定';
+
+  @override
+  String get settingsShortcutSet => '設定快捷鍵';
+
+  @override
+  String get settingsShortcutChange => '變更快捷鍵';
+
+  @override
+  String get settingsShortcutManual =>
+      '目前桌面不支援在此處設定應用程式快捷鍵。請在桌面或視窗管理員設定中將按鍵綁定到：';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      '此次傳輸超出了託管中繼的大小限制。請關閉隱私模式以進行直連傳輸，或使用自建中繼。';
 }

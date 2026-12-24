@@ -3,10 +3,13 @@
 
 package app.totaldrop.totaldrop
 
+import android.content.ClipData
 import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.CancellationSignal
+import android.os.OperationCanceledException
 import android.os.Process
 import android.provider.OpenableColumns
 import java.io.File
@@ -15,22 +18,24 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Files shared to TotalDrop from another app (#53, #308): Gallery, Files,
- * any app with a Share button.
+ * Files shared or dragged to TotalDrop from another app (#53, #308, #632):
+ * Gallery, Files, any app with a Share button or multi-window Drag & Drop.
  *
  * Another app hands over `content://` URIs with a read grant that lasts as
- * long as this activity. The core reads files by path, so each one is copied
- * first, as the system picker's plugin does for picked files (#269). The
- * grant is never made persistent.
+ * long as this activity (or until [android.view.DragAndDropPermissions.release]).
+ * The core reads files by path, so each one is copied first, as the system
+ * picker's plugin does for picked files (#269). The grant is never made
+ * persistent.
  *
  * Only `content://` URIs served by another app are read. Any app can put any
- * URI into a share intent; a `file://` URI, or a content URI of a provider in
- * TotalDrop's own process (share_plus has one), could name TotalDrop's
- * private files, its device key among them, and sending them would leak
- * them. The provider is looked up the way the system resolves it, so a
- * `user@` prefix in the authority does not hide it.
+ * URI into a share or drag payload; a `file://` URI, or a content URI of a
+ * provider in TotalDrop's own process (share_plus has one), could name
+ * TotalDrop's private files, its device key among them, and sending them
+ * would leak them. The provider is looked up the way the system resolves it,
+ * so a `user@` prefix in the authority does not hide it.
  */
 object SharedFiles {
     /** A copied file, ready for the core. */
@@ -39,6 +44,18 @@ object SharedFiles {
     /** What a share became: its files, and how many of its items were left
      * out because they may not or cannot be read. */
     data class Copied(val items: List<Item>, val skipped: Int)
+
+    /** One item extracted from a multi-window drag [ClipData] without calling
+     * `coerceToText`, which would open arbitrary `content://` URIs outside
+     * [acceptable] (#632). */
+    data class DragItem<U>(val uri: U?, val text: CharSequence?)
+
+    /** Classified payload of a cross-app multi-window drop (#632). */
+    sealed interface DragPayload<out U> {
+        data class Files<U>(val uris: List<U>) : DragPayload<U>
+        data class Text(val text: String) : DragPayload<Nothing>
+        data object Empty : DragPayload<Nothing>
+    }
 
     /** Longest file name a copy keeps, in UTF-8 bytes (ext4's limit). */
     const val MAX_NAME_BYTES = 255
@@ -50,32 +67,144 @@ object SharedFiles {
     /** Room left on the disk after the copy, so the phone does not fill up. */
     const val SPARE_BYTES = 256L shl 20
 
-    /** The streams of a share intent, in order, each once. */
-    fun urisOf(intent: Intent): List<Uri> {
-        val out = LinkedHashSet<Uri>()
-        when (intent.action) {
-            Intent.ACTION_SEND ->
-                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)?.let(out::add)
-            Intent.ACTION_SEND_MULTIPLE ->
-                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                    ?.filterNotNull()?.let(out::addAll)
-            else -> return emptyList()
+    /** Thin adapter over Android [Intent] so host-JVM tests can inject
+     * malformed-extra `RuntimeException`s (such as `BadParcelableException`)
+     * without Robolectric (#769). */
+    internal interface IntentSource<U> {
+        val action: String?
+        val flags: Int
+        val dataString: String?
+        val dataScheme: String?
+        val dataHost: String?
+        val dataPath: String?
+        fun streamUri(): U?
+        fun streamUris(): List<U?>?
+        fun clipUris(): List<U?>
+        fun textExtra(): CharSequence?
+        fun processTextExtra(): CharSequence?
+        fun removeTextExtras()
+    }
+
+    internal class AndroidIntentSource(private val intent: Intent) : IntentSource<Uri> {
+        override val action: String? get() = intent.action
+        override val flags: Int get() = intent.flags
+        override val dataString: String? get() = intent.data?.toString()
+        override val dataScheme: String? get() = intent.data?.scheme
+        override val dataHost: String? get() = intent.data?.host
+        override val dataPath: String? get() = intent.data?.path
+        override fun streamUri(): Uri? =
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        override fun streamUris(): List<Uri?>? =
+            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        override fun clipUris(): List<Uri?> {
+            val clip = intent.clipData ?: return emptyList()
+            return List(clip.itemCount) { clip.getItemAt(it).uri }
         }
-        // Some apps put the files only in ClipData, which carries the grant.
-        intent.clipData?.let { clip ->
-            for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let(out::add)
+        override fun textExtra(): CharSequence? =
+            intent.getCharSequenceExtra(Intent.EXTRA_TEXT)
+        override fun processTextExtra(): CharSequence? =
+            intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
+        override fun removeTextExtras() {
+            intent.removeExtra(Intent.EXTRA_TEXT)
+            intent.removeExtra(Intent.EXTRA_PROCESS_TEXT)
+        }
+    }
+
+    /** The streams of a share intent, in order, each once. Returns empty on
+     * malformed or unparcelable extras from external apps. */
+    fun urisOf(intent: Intent): List<Uri> = urisOf(AndroidIntentSource(intent))
+
+    internal fun <U> urisOf(intent: IntentSource<U>): List<U> {
+        val out = LinkedHashSet<U>()
+        try {
+            when (intent.action) {
+                Intent.ACTION_SEND -> intent.streamUri()?.let(out::add)
+                Intent.ACTION_SEND_MULTIPLE ->
+                    intent.streamUris()?.filterNotNull()?.let(out::addAll)
+                else -> return emptyList()
+            }
+            // Some apps put the files only in ClipData, which carries the grant.
+            intent.clipUris().filterNotNull().let(out::addAll)
+        } catch (_: RuntimeException) {
+            return emptyList()
         }
         return out.toList()
     }
 
-    /** The text of a PROCESS_TEXT intent (#326), or null when it has none. */
-    fun processedText(intent: Intent): String? =
-        intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.takeIf { it.isNotEmpty() }
+    /** Classifies [items] from a multi-window drop: URIs win over text,
+     * keeping first-seen order without duplicates; plain text is joined only
+     * when no URI is present. */
+    fun <U> classifyDrag(items: List<DragItem<U>>): DragPayload<U> {
+        val uris = LinkedHashSet<U>()
+        val texts = ArrayList<String>()
+        for (item in items) {
+            if (item.uri != null) {
+                uris.add(item.uri)
+            } else {
+                val t = item.text?.toString()
+                if (!t.isNullOrEmpty()) texts.add(t)
+            }
+        }
+        if (uris.isNotEmpty()) return DragPayload.Files(uris.toList())
+        if (texts.isNotEmpty()) return DragPayload.Text(texts.joinToString("\n"))
+        return DragPayload.Empty
+    }
+
+    /** Whether [mimeTypes] from an external `ACTION_DRAG_STARTED` clip
+     * description can carry files or plain text TotalDrop knows how to send
+     * (#632). Rejects empty descriptions, non-MIME tags, Android intents, and
+     * system shortcut drags while keeping file and text MIME types (such as
+     * `image/jpeg`, `application/pdf`, `text/plain`, `text/uri-list`, or
+     * wildcard media types). */
+    fun acceptsDragMimeTypes(mimeTypes: List<String>): Boolean =
+        mimeTypes.any { raw ->
+            val mime = raw.trim().lowercase()
+            val slash = mime.indexOf('/')
+            slash > 0 &&
+                slash < mime.length - 1 &&
+                mime != "text/vnd.android.intent" &&
+                !mime.startsWith("application/vnd.android.")
+        }
+
+    /** Extracts a [DragPayload] from Android [ClipData] without invoking
+     * `coerceToText`, so every dropped URI still passes through
+     * [ShareCopier] and [acceptable]. */
+    fun dragPayloadOf(clip: ClipData): DragPayload<Uri> {
+        val items = ArrayList<DragItem<Uri>>(clip.itemCount)
+        for (i in 0 until clip.itemCount) {
+            val item = clip.getItemAt(i)
+            items.add(DragItem(item.uri, item.text))
+        }
+        return classifyDrag(items)
+    }
+
+    /** The text of a PROCESS_TEXT intent (#326), or null when it has none or
+     * carries malformed extras. */
+    fun processedText(intent: Intent): String? = processedText(AndroidIntentSource(intent))
+
+    internal fun processedText(intent: IntentSource<*>): String? =
+        try {
+            intent.processTextExtra()?.toString()?.takeIf { it.isNotEmpty() }
+        } catch (_: RuntimeException) {
+            null
+        }
+
+    /** The text of an ACTION_SEND intent, or null when missing or malformed. */
+    fun sharedText(intent: Intent): String? = sharedText(AndroidIntentSource(intent))
+
+    internal fun sharedText(intent: IntentSource<*>): String? =
+        try {
+            intent.textExtra()?.toString()?.takeIf { it.isNotEmpty() }
+        } catch (_: RuntimeException) {
+            null
+        }
 
     /** Whether a share intent carries text and no file. */
     fun isTextOnly(intent: Intent, uris: List<Uri>): Boolean =
-        uris.isEmpty() && intent.action == Intent.ACTION_SEND &&
-            !intent.getCharSequenceExtra(Intent.EXTRA_TEXT).isNullOrEmpty()
+        isTextOnly(AndroidIntentSource(intent), uris)
+
+    internal fun <U> isTextOnly(intent: IntentSource<U>, uris: List<U>): Boolean =
+        uris.isEmpty() && intent.action == Intent.ACTION_SEND && sharedText(intent) != null
 
     /**
      * Whether a URI may be read for sending: see the class comment.
@@ -185,76 +314,38 @@ object SharedFiles {
     }
 }
 
-/**
- * Copies shares into their own folders under [root], one at a time, and
- * deletes them: every copy and delete runs on one thread, so a delete never
- * meets a copy half way. A dropped share stops copying at the next block;
- * its open stream is closed too, so a provider that stops sending cannot
- * hold the thread.
- */
-class ShareCopier(
-    private val root: File,
+/** Thin cancellation handle wrapping [CancellationSignal] so host-JVM tests
+ * can verify `drop()` and `clearAll()` unblock stalled provider IPCs (#769). */
+internal interface CopySignal {
+    fun cancel()
+}
+
+/** Thin provider/system seam over [ContentResolver] and [PackageManager] so
+ * [ShareCopier] can be unit-tested on the host JVM without Robolectric (#769). */
+internal interface ShareProvider<U> {
+    fun newSignal(): CopySignal
+    fun isReadable(uri: U): Boolean
+    fun query(uri: U, signal: CopySignal): Pair<String?, Long?>?
+    fun fallbackName(uri: U): String?
+    fun openInput(uri: U, signal: CopySignal): InputStream?
+    fun isOperationCanceled(e: Throwable): Boolean
+    fun logCopyFailure(e: Exception)
+}
+
+private class AndroidCopySignal(
+    val raw: CancellationSignal = CancellationSignal(),
+) : CopySignal {
+    override fun cancel() = raw.cancel()
+}
+
+private class AndroidShareProvider(
     private val resolver: ContentResolver,
     private val packages: PackageManager,
     private val ownPackage: String,
-) {
-    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "share-copy") }
-    private val dropped = ConcurrentHashMap.newKeySet<Long>()
-    // The stream each share is reading now, closed from outside to end a
-    // read that waits.
-    private val reading = ConcurrentHashMap<Long, InputStream>()
+) : ShareProvider<Uri> {
+    override fun newSignal(): CopySignal = AndroidCopySignal()
 
-    /** Copies [uris] as share [id]; [done] gets the result, or null when
-     * nothing could be copied, on the worker. A dropped share gets no
-     * result: no one waits for it. */
-    fun copy(id: Long, uris: List<Uri>, done: (SharedFiles.Copied?) -> Unit) {
-        worker.execute {
-            val dir = File(root, id.toString())
-            val result = try {
-                copyNow(id, uris, dir)
-            } catch (e: Exception) {
-                android.util.Log.w("TotalDrop", "shared files could not be copied: ${e.javaClass.simpleName}")
-                dir.deleteRecursively()
-                null
-            }
-            if (id in dropped) {
-                dir.deleteRecursively()
-            } else {
-                done(result)
-            }
-        }
-    }
-
-    /** The person cannot take these shares, or cleared them: stop and
-     * delete their copies. */
-    fun drop(ids: Collection<Long>) {
-        if (ids.isEmpty()) return
-        dropped.addAll(ids)
-        for (id in ids) reading[id]?.let(::closeQuietly)
-        worker.execute {
-            for (id in ids) File(root, id.toString()).deleteRecursively()
-        }
-    }
-
-    /** Deletes every copy, left from an earlier run; one still copying
-     * stops. */
-    fun clearAll() {
-        for ((id, stream) in reading) {
-            dropped.add(id)
-            closeQuietly(stream)
-        }
-        worker.execute { root.deleteRecursively() }
-    }
-
-    private fun closeQuietly(stream: InputStream) {
-        try {
-            stream.close()
-        } catch (_: Exception) {
-            // Already closed, or the provider is gone: either way it ends.
-        }
-    }
-
-    private fun readable(uri: Uri): Boolean {
+    override fun isReadable(uri: Uri): Boolean {
         val authority = uri.authority
         val info = authority?.takeIf { '@' !in it }?.let {
             try {
@@ -269,11 +360,159 @@ class ShareCopier(
         )
     }
 
-    private fun copyNow(id: Long, uris: List<Uri>, dir: File): SharedFiles.Copied? {
-        if (id in dropped) return null
-        val usable = uris.take(SharedFiles.MAX_FILES).filter(::readable)
+    override fun query(uri: Uri, signal: CopySignal): Pair<String?, Long?>? {
+        val raw = (signal as AndroidCopySignal).raw
+        var name: String? = null
+        var size: Long? = null
+        resolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+            null,
+            null,
+            null,
+            raw,
+        )?.use { c ->
+            if (c.moveToFirst()) {
+                if (!c.isNull(0)) name = c.getString(0)
+                if (!c.isNull(1)) size = c.getLong(1).takeIf { it >= 0 }
+            }
+        }
+        return name to size
+    }
+
+    override fun fallbackName(uri: Uri): String? = uri.lastPathSegment
+
+    override fun openInput(uri: Uri, signal: CopySignal): InputStream? {
+        val raw = (signal as AndroidCopySignal).raw
+        return resolver.openAssetFileDescriptor(uri, "r", raw)?.createInputStream()
+    }
+
+    override fun isOperationCanceled(e: Throwable): Boolean = e is OperationCanceledException
+
+    override fun logCopyFailure(e: Exception) {
+        android.util.Log.w("TotalDrop", "shared files could not be copied: ${e.javaClass.simpleName}")
+    }
+}
+
+/**
+ * Core single-thread worker behind [ShareCopier], generic over the URI type so
+ * host-JVM tests can drive `drop()` / `clearAll()` cancellation directly.
+ */
+internal class ShareCopyEngine<U>(
+    private val root: File,
+    private val provider: ShareProvider<U>,
+) {
+    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "share-copy") }
+    private val dropped = ConcurrentHashMap.newKeySet<Long>()
+    // Monotonic generation bumped by clearAll() so queued tasks from before
+    // clearAll() are aborted without running or writing under root.
+    private val generation = AtomicLong(0)
+    // Active CancellationSignal per share, cancelled on drop()/clearAll() to
+    // unblock stalled ContentProvider query() or openAssetFileDescriptor() IPCs.
+    private val signals = ConcurrentHashMap<Long, CopySignal>()
+    // The stream each share is reading now, closed from outside to end a
+    // read that waits.
+    private val reading = ConcurrentHashMap<Long, InputStream>()
+
+    private fun isCancelled(id: Long, gen: Long): Boolean =
+        id in dropped || generation.get() != gen
+
+    fun copy(
+        id: Long,
+        uris: List<U>,
+        onRelease: (() -> Unit)? = null,
+        done: (SharedFiles.Copied?) -> Unit,
+    ) {
+        val gen = generation.get()
+        try {
+            worker.execute {
+                val dir = File(root, id.toString())
+                val signal = provider.newSignal()
+                // signals[id] is registered only once this task starts running;
+                // a drop() or clearAll() that arrived earlier while queued is
+                // still caught by isCancelled(id, gen) right below.
+                signals[id] = signal
+                val result = try {
+                    if (isCancelled(id, gen)) {
+                        signal.cancel()
+                        null
+                    } else {
+                        copyNow(id, gen, uris, dir, signal)
+                    }
+                } catch (e: Exception) {
+                    dir.deleteRecursively()
+                    if (!provider.isOperationCanceled(e)) {
+                        provider.logCopyFailure(e)
+                    }
+                    null
+                } finally {
+                    signals.remove(id, signal)
+                    onRelease?.invoke()
+                }
+                if (isCancelled(id, gen)) {
+                    dir.deleteRecursively()
+                } else {
+                    done(result)
+                }
+            }
+        } catch (e: Exception) {
+            onRelease?.invoke()
+            throw e
+        }
+    }
+
+    fun drop(ids: Collection<Long>) {
+        if (ids.isEmpty()) return
+        dropped.addAll(ids)
+        for (id in ids) {
+            signals[id]?.cancel()
+            reading[id]?.let(::closeQuietly)
+        }
+        worker.execute {
+            for (id in ids) File(root, id.toString()).deleteRecursively()
+        }
+    }
+
+    fun clearAll() {
+        generation.incrementAndGet()
+        for ((id, signal) in signals) {
+            dropped.add(id)
+            signal.cancel()
+        }
+        for ((id, stream) in reading) {
+            dropped.add(id)
+            closeQuietly(stream)
+        }
+        worker.execute { root.deleteRecursively() }
+    }
+
+    /** Stops the worker thread in host-JVM tests. */
+    internal fun shutdown() {
+        worker.shutdownNow()
+    }
+
+    private fun closeQuietly(stream: InputStream) {
+        try {
+            stream.close()
+        } catch (_: Exception) {
+            // Already closed, or the provider is gone: either way it ends.
+        }
+    }
+
+    private fun copyNow(
+        id: Long,
+        gen: Long,
+        uris: List<U>,
+        dir: File,
+        signal: CopySignal,
+    ): SharedFiles.Copied? {
+        if (isCancelled(id, gen)) return null
+        val usable = uris.take(SharedFiles.MAX_FILES).filter(provider::isReadable)
         if (usable.isEmpty()) return null
-        val meta = usable.mapIndexed { i, uri -> query(uri, i) }
+        val meta = usable.mapIndexed { i, uri ->
+            if (isCancelled(id, gen)) throw SharedFiles.Stopped(noSpace = false)
+            query(uri, i, signal)
+        }
         val names = SharedFiles.uniqueNames(meta.map { it.first })
         // A folder of the same number from an earlier run goes first.
         dir.deleteRecursively()
@@ -286,10 +525,12 @@ class ShareCopier(
         var skipped = uris.size - usable.size
         val buffer = ByteArray(1 shl 20)
         for ((uri, name) in usable.zip(names)) {
+            if (isCancelled(id, gen)) throw SharedFiles.Stopped(noSpace = false)
             val target = File(dir, name)
             val input = try {
-                resolver.openInputStream(uri)
-            } catch (_: Exception) {
+                provider.openInput(uri, signal)
+            } catch (e: Exception) {
+                if (provider.isOperationCanceled(e)) throw e
                 null
             }
             if (input == null) {
@@ -300,7 +541,13 @@ class ShareCopier(
             try {
                 input.use { i ->
                     target.outputStream().use { o ->
-                        SharedFiles.copyStream(i, o, buffer, { id in dropped }, { dir.usableSpace })
+                        SharedFiles.copyStream(
+                            i,
+                            o,
+                            buffer,
+                            { isCancelled(id, gen) },
+                            { dir.usableSpace },
+                        )
                     }
                 }
             } catch (e: SharedFiles.Stopped) {
@@ -308,7 +555,7 @@ class ShareCopier(
                 throw e
             } catch (e: Exception) {
                 // This file could not be read to the end: it is left out.
-                if (id in dropped) throw e
+                if (isCancelled(id, gen)) throw e
                 target.delete()
                 skipped += 1
                 continue
@@ -325,20 +572,50 @@ class ShareCopier(
     }
 
     /** The display name (made safe) and the size, if the provider says. */
-    private fun query(uri: Uri, index: Int): Pair<String, Long?> {
-        var name: String? = null
-        var size: Long? = null
-        try {
-            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
-                ?.use { c ->
-                    if (c.moveToFirst()) {
-                        if (!c.isNull(0)) name = c.getString(0)
-                        if (!c.isNull(1)) size = c.getLong(1).takeIf { it >= 0 }
-                    }
-                }
-        } catch (_: Exception) {
+    private fun query(uri: U, index: Int, signal: CopySignal): Pair<String, Long?> {
+        val meta = try {
+            provider.query(uri, signal)
+        } catch (e: Exception) {
+            if (provider.isOperationCanceled(e)) throw e
             // Name and size stay unknown; the copy finds out the size.
+            null
         }
-        return SharedFiles.safeName(name ?: uri.lastPathSegment, index) to size
+        return SharedFiles.safeName(meta?.first ?: provider.fallbackName(uri), index) to meta?.second
     }
+}
+
+/**
+ * Copies shares into their own folders under [root], one at a time, and
+ * deletes them: every copy and delete runs on one thread, so a delete never
+ * meets a copy half way. A dropped share stops copying at the next block;
+ * its open stream is closed too, so a provider that stops sending cannot
+ * hold the thread.
+ */
+class ShareCopier(
+    root: File,
+    resolver: ContentResolver,
+    packages: PackageManager,
+    ownPackage: String,
+) {
+    private val engine = ShareCopyEngine(root, AndroidShareProvider(resolver, packages, ownPackage))
+
+    /** Copies [uris] as share [id]; [done] gets the result, or null when
+     * nothing could be copied, on the worker. A dropped share gets no
+     * result: no one waits for it. [onRelease], when provided (such as
+     * releasing [android.view.DragAndDropPermissions]), runs in `finally`
+     * once reading completes or aborts. */
+    fun copy(
+        id: Long,
+        uris: List<Uri>,
+        onRelease: (() -> Unit)? = null,
+        done: (SharedFiles.Copied?) -> Unit,
+    ) = engine.copy(id, uris, onRelease, done)
+
+    /** The person cannot take these shares, or cleared them: stop and
+     * delete their copies. */
+    fun drop(ids: Collection<Long>) = engine.drop(ids)
+
+    /** Deletes every copy, left from an earlier run; every active and queued
+     * share from before this call stops. */
+    fun clearAll() = engine.clearAll()
 }

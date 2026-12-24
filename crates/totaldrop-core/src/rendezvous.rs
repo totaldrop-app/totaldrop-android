@@ -10,7 +10,9 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
+use totaldrop_proto::limits::RENDEZVOUS_IO_TIMEOUT;
 use totaldrop_proto::wire::{ClientMessage, MAX_MAILBOX_BODY, Mood, ServerMessage};
+use zeroize::Zeroize;
 
 use crate::error::{Error, Result};
 
@@ -30,9 +32,13 @@ pub(crate) const BAD_ADDRESS: [&str; 4] = [
 pub(crate) const CODE_NOT_IN_USE: [&str; 3] =
     ["unknown nameplate", "nameplate full", "mailbox expired"];
 
+/// What a rendezvous server answers when this client opened too many
+/// connections in a short time (#394).
+pub(crate) const RATE_LIMITED: &str = "too many requests";
+
 /// Unencrypted `ws://` is accepted only for a server on this machine, for
 /// development and tests. Everything else must be `wss://` (TLS 1.3).
-pub(crate) fn check_url(url: &str) -> Result<()> {
+pub fn check_url(url: &str) -> Result<()> {
     // Parse exactly as the WebSocket client will, so a URL such as
     // `ws://localhost@evil.example` cannot pass for a local one.
     let uri: tokio_tungstenite::tungstenite::http::Uri = url
@@ -63,6 +69,10 @@ pub(crate) fn check_url(url: &str) -> Result<()> {
 }
 
 fn tls_config() -> Result<Arc<rustls::ClientConfig>> {
+    // Outer TLS only; post-quantum confidentiality is provided by Noise XXpsk3 + ML-KEM-768.
+    // Moving to aws-lc-rs introduces a C/CMake build across Android, Flatpak, and Linux cross
+    // architectures and will be tracked in its own decision record (#851).
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
@@ -83,8 +93,16 @@ pub fn mailbox_path(nameplate: u32) -> String {
     format!("/v0/mailbox/{nameplate}")
 }
 
+/// How long opening a WebSocket or sending one frame may take (#767).
+const CONNECT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How long `ALLOCATE` and `CLAIM` wait for a server reply (covers the 2 s
+/// attack-wave delay plus transient Worker retries; #767).
+const RPC_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// How often a waiting client pings the server, so idle connections are not
-/// dropped by proxies along the way.
+/// dropped by proxies along the way. A silent server that misses a Pong for
+/// a full keepalive interval is treated as dead (#767).
 const KEEPALIVE: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// How long `CLOSE` waits for the server to end the connection.
@@ -112,55 +130,104 @@ pub(crate) async fn open_ws(url: &str, max: usize) -> Result<Ws> {
     } else {
         Connector::Plain
     };
-    let (ws, _) =
-        tokio_tungstenite::connect_async_tls_with_config(url, Some(config), true, Some(connector))
-            .await
-            .map_err(|e| Error::Rendezvous(e.to_string()))?;
+    let (ws, _) = tokio::time::timeout(
+        CONNECT_WAIT,
+        tokio_tungstenite::connect_async_tls_with_config(url, Some(config), true, Some(connector)),
+    )
+    .await
+    .map_err(|_| Error::Rendezvous("connection timed out".into()))?
+    .map_err(|e| Error::Rendezvous(e.to_string()))?;
     Ok(ws)
 }
 
-async fn send(ws: &mut Ws, msg: ClientMessage) -> Result<()> {
-    ws.send(Message::Binary(msg.encode().into()))
-        .await
-        .map_err(|e| Error::Rendezvous(e.to_string()))
+async fn write_within(ws: &mut Ws, msg: Message, wait: std::time::Duration) -> Result<()> {
+    match tokio::time::timeout(wait, ws.send(msg)).await {
+        Ok(written) => written.map_err(|e| Error::Rendezvous(e.to_string())),
+        Err(_) => Err(Error::RendezvousTimeout),
+    }
 }
 
-/// Wait for the next server message, pinging while idle.
+async fn send(ws: &mut Ws, msg: ClientMessage) -> Result<()> {
+    write_within(
+        ws,
+        Message::Binary(msg.encode().into()),
+        RENDEZVOUS_IO_TIMEOUT,
+    )
+    .await
+}
+
+/// Wait for the next server message, pinging while idle and failing if the
+/// server leaves a ping unanswered for a full keepalive interval (#767).
 async fn recv(ws: &mut Ws) -> Result<ServerMessage> {
-    let mut ping = tokio::time::interval(KEEPALIVE);
+    recv_with(ws, KEEPALIVE, RENDEZVOUS_IO_TIMEOUT).await.0
+}
+
+#[cfg(test)]
+async fn recv_with_keepalive(ws: &mut Ws, keepalive: std::time::Duration) -> Result<ServerMessage> {
+    recv_with(ws, keepalive, RENDEZVOUS_IO_TIMEOUT).await.0
+}
+
+/// Wait for the next server message; the boolean says whether `ws` may still
+/// be written to (`false` once a write failed or timed out, a keepalive ping
+/// went unanswered, or the stream closed).
+async fn recv_with(
+    ws: &mut Ws,
+    keepalive: std::time::Duration,
+    io_timeout: std::time::Duration,
+) -> (Result<ServerMessage>, bool) {
+    let mut ping = tokio::time::interval(keepalive);
     ping.tick().await;
+    let mut awaiting_pong = false;
     loop {
         tokio::select! {
             frame = ws.next() => match frame {
                 Some(Ok(Message::Binary(b))) => {
-                    let msg = ServerMessage::decode(&b)?;
-                    if let ServerMessage::Error { reason } = msg {
-                        return Err(Error::Rendezvous(reason));
-                    }
-                    return Ok(msg);
+                    return match ServerMessage::decode(&b) {
+                        Ok(ServerMessage::Error { reason }) => {
+                            (Err(Error::Rendezvous(reason)), false)
+                        }
+                        Ok(msg) => (Ok(msg), true),
+                        Err(e) => (Err(e.into()), true),
+                    };
                 }
-                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {
+                    awaiting_pong = false;
+                }
                 Some(Ok(Message::Close(_))) | None => {
-                    return Err(Error::Rendezvous("connection closed".into()));
+                    return (Err(Error::Rendezvous("connection closed".into())), false);
                 }
-                Some(Ok(_)) => return Err(Error::Protocol("unexpected rendezvous frame")),
-                Some(Err(e)) => return Err(Error::Rendezvous(e.to_string())),
+                Some(Ok(_)) => return (Err(Error::Protocol("unexpected rendezvous frame")), true),
+                Some(Err(e)) => return (Err(Error::Rendezvous(e.to_string())), false),
             },
             _ = ping.tick() => {
-                ws.send(Message::Ping(Vec::new().into()))
-                    .await
-                    .map_err(|e| Error::Rendezvous(e.to_string()))?;
+                if awaiting_pong {
+                    return (Err(Error::Rendezvous("connection timed out".into())), false);
+                }
+                // A server that stopped reading must not hold a waiting
+                // client in a full send buffer (#459).
+                if let Err(e) = write_within(ws, Message::Ping(Vec::new().into()), io_timeout).await
+                {
+                    return (Err(e), false);
+                }
+                awaiting_pong = true;
             }
         }
     }
 }
 
 /// A reserved nameplate and the token that lets its holder claim it first.
-#[derive(Clone, Copy)]
+/// The token is zeroized when dropped (#767).
+#[derive(Clone)]
 pub struct Allocation {
     /// The nameplate, the number at the start of the code.
     pub nameplate: u32,
     token: [u8; 16],
+}
+
+impl Drop for Allocation {
+    fn drop(&mut self) {
+        self.token.zeroize();
+    }
 }
 
 impl core::fmt::Debug for Allocation {
@@ -175,8 +242,18 @@ impl core::fmt::Debug for Allocation {
 pub async fn allocate(server: &str) -> Result<Allocation> {
     let mut ws = open(&join(server, ALLOCATE_PATH)).await?;
     send(&mut ws, ClientMessage::Allocate).await?;
-    let reply = recv(&mut ws).await;
-    let _ = ws.close(None).await;
+    let (reply, writable) = match tokio::time::timeout(
+        RPC_WAIT,
+        recv_with(&mut ws, KEEPALIVE, RENDEZVOUS_IO_TIMEOUT),
+    )
+    .await
+    {
+        Ok(res) => res,
+        Err(_) => (Err(Error::Rendezvous("connection timed out".into())), false),
+    };
+    if writable {
+        let _ = tokio::time::timeout(CLOSE_WAIT, ws.close(None)).await;
+    }
     match reply? {
         ServerMessage::Allocated { nameplate, token } => Ok(Allocation { nameplate, token }),
         _ => Err(Error::Protocol("expected allocated")),
@@ -185,7 +262,7 @@ pub async fn allocate(server: &str) -> Result<Allocation> {
 
 /// A claimed mailbox on the rendezvous server.
 pub struct Mailbox {
-    ws: Ws,
+    ws: Option<Ws>,
     /// The mailbox ID (CPace session ID).
     pub id: [u8; 16],
 }
@@ -209,27 +286,59 @@ impl Mailbox {
             },
         )
         .await?;
-        match recv(&mut ws).await? {
-            ServerMessage::Claimed { mailbox } => Ok(Self { ws, id: mailbox }),
+        let reply = tokio::time::timeout(RPC_WAIT, recv(&mut ws))
+            .await
+            .map_err(|_| Error::Rendezvous("connection timed out".into()))??;
+        match reply {
+            ServerMessage::Claimed { mailbox } => Ok(Self {
+                ws: Some(ws),
+                id: mailbox,
+            }),
             _ => Err(Error::Protocol("expected claimed")),
         }
     }
 
     /// `ADD`: post a message to the other side.
     pub async fn add(&mut self, phase: &str, body: Vec<u8>) -> Result<()> {
-        send(
-            &mut self.ws,
+        let ws = self
+            .ws
+            .as_mut()
+            .ok_or_else(|| Error::Rendezvous("connection closed".into()))?;
+        let sent = send(
+            ws,
             ClientMessage::Add {
                 phase: phase.to_owned(),
                 body,
             },
         )
-        .await
+        .await;
+        if sent.is_err() {
+            self.ws = None;
+        }
+        sent
     }
 
     /// Wait for the other side's next message, which must be of `phase`.
     pub async fn expect(&mut self, phase: &str) -> Result<Vec<u8>> {
-        match recv(&mut self.ws).await? {
+        self.expect_within(phase, KEEPALIVE, RENDEZVOUS_IO_TIMEOUT)
+            .await
+    }
+
+    async fn expect_within(
+        &mut self,
+        phase: &str,
+        keepalive: std::time::Duration,
+        io_timeout: std::time::Duration,
+    ) -> Result<Vec<u8>> {
+        let ws = self
+            .ws
+            .as_mut()
+            .ok_or_else(|| Error::Rendezvous("connection closed".into()))?;
+        let (reply, writable) = recv_with(ws, keepalive, io_timeout).await;
+        if !writable {
+            self.ws = None;
+        }
+        match reply? {
             ServerMessage::Message { phase: p, body } if p == phase => Ok(body),
             ServerMessage::Message { .. } => Err(Error::Protocol("unexpected mailbox phase")),
             ServerMessage::PeerClosed { mood: Mood::Scary } => Err(Error::WrongCode),
@@ -248,13 +357,18 @@ impl Mailbox {
     /// the socket was dropped with unread data, so it was reset and frames
     /// not yet forwarded were discarded; that part is not confirmed.
     pub async fn close(mut self, mood: Mood) {
+        let Some(mut ws) = self.ws.take() else {
+            return;
+        };
         let now = tokio::time::Instant::now();
         let deadline = now.checked_add(CLOSE_WAIT).unwrap_or(now);
+        let mut sent_close = false;
         let _ = tokio::time::timeout_at(deadline, async {
-            send(&mut self.ws, ClientMessage::Close { mood }).await?;
+            send(&mut ws, ClientMessage::Close { mood }).await?;
+            sent_close = true;
             // Whatever still arrives (such as the other side's
             // `peer_closed`) no longer matters; only the end does.
-            while let Some(Ok(frame)) = self.ws.next().await {
+            while let Some(Ok(frame)) = ws.next().await {
                 if matches!(frame, Message::Close(_)) {
                     break;
                 }
@@ -262,7 +376,9 @@ impl Mailbox {
             Ok::<(), Error>(())
         })
         .await;
-        let _ = tokio::time::timeout_at(deadline, self.ws.close(None)).await;
+        if sent_close {
+            let _ = tokio::time::timeout_at(deadline, ws.close(None)).await;
+        }
     }
 }
 
@@ -287,6 +403,7 @@ mod tests {
         listener: tokio::net::TcpListener,
         grace: std::time::Duration,
         server_closes: bool,
+        pause_after_close: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     ) -> bool {
         let (stream, _) = listener.accept().await.unwrap();
         let mut ws = tokio_tungstenite::accept_async(MaybeTlsStream::Plain(stream))
@@ -304,6 +421,11 @@ mod tests {
             next_client(&mut ws).await,
             Some(ClientMessage::Close { .. })
         ));
+        if let Some(paused) = pause_after_close
+            && !paused.swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            tokio::time::pause();
+        }
         // The client must stay until the server has handled CLOSE.
         let hung_up = match tokio::time::timeout(grace, ws.next()).await {
             Ok(Some(Ok(Message::Close(_))) | None | Some(Err(_))) => true,
@@ -324,6 +446,7 @@ mod tests {
             listener,
             std::time::Duration::from_millis(500),
             true,
+            None,
         ));
         let mailbox = Mailbox::claim(&server, 5, None).await.unwrap();
         let started = tokio::time::Instant::now();
@@ -338,25 +461,107 @@ mod tests {
         );
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn close_gives_up_on_a_server_that_never_ends_the_connection() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let server = format!("ws://{}", listener.local_addr().unwrap());
+        let paused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stand_in = tokio::spawn(close_server(
             listener,
             CLOSE_WAIT.saturating_add(std::time::Duration::from_secs(1)),
             false,
+            Some(std::sync::Arc::clone(&paused)),
         ));
         let mailbox = Mailbox::claim(&server, 5, None).await.unwrap();
         let started = tokio::time::Instant::now();
         mailbox.close(Mood::Happy).await;
         let waited = started.elapsed();
+        if paused.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            tokio::time::resume();
+        }
         assert!(waited >= CLOSE_WAIT, "close did not wait for the server");
         assert!(
             waited < CLOSE_WAIT.saturating_add(std::time::Duration::from_secs(1)),
             "close waited too long"
         );
         assert!(stand_in.await.unwrap(), "close never hung up");
+    }
+
+    /// #459: a waiting mailbox whose server stops reading fails within the
+    /// write time limit when a keep-alive ping finds the send buffer full,
+    /// instead of hanging until the kernel drops the TCP connection.
+    ///
+    /// Saturates the client's TCP send buffer deterministically before calling
+    /// `expect_within`, so the first keep-alive ping is guaranteed to hit a
+    /// full send buffer on every OS regardless of loopback buffer size (rather
+    /// than racing `keepalive` against filling the buffer and hitting the
+    /// unanswered-pong branch on Windows).
+    #[tokio::test]
+    async fn expect_gives_up_when_a_ping_finds_the_server_stuck() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("ws://{}", listener.local_addr().unwrap());
+        let stuck = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(MaybeTlsStream::Plain(stream))
+                .await
+                .unwrap();
+            assert!(matches!(
+                next_client(&mut ws).await,
+                Some(ClientMessage::Claim { .. })
+            ));
+            let claimed = ServerMessage::Claimed { mailbox: [7; 16] };
+            ws.send(Message::Binary(claimed.encode().into()))
+                .await
+                .unwrap();
+            // Stop reading while keeping the TCP connection open.
+            std::future::pending::<()>().await;
+        });
+        let mut mailbox = Mailbox::claim(&server, 5, None).await.unwrap();
+        let ws = mailbox.ws.as_mut().unwrap();
+        let chunk = vec![0u8; 64 * 1024];
+        let mut saturated = false;
+        for _ in 0..1024 {
+            match write_within(
+                ws,
+                Message::Binary(chunk.clone().into()),
+                std::time::Duration::from_millis(50),
+            )
+            .await
+            {
+                Ok(()) => {}
+                Err(Error::RendezvousTimeout) => {
+                    saturated = true;
+                    break;
+                }
+                Err(e) => panic!("unexpected error while filling send buffer: {e}"),
+            }
+        }
+        assert!(saturated, "could not saturate loopback TCP send buffer");
+
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            mailbox.expect_within(
+                "pake",
+                std::time::Duration::from_millis(50),
+                std::time::Duration::from_millis(200),
+            ),
+        )
+        .await;
+        assert!(
+            matches!(outcome, Ok(Err(Error::RendezvousTimeout))),
+            "keep-alive ping hung on a server that stopped reading: {outcome:?}"
+        );
+        assert!(
+            mailbox.ws.is_none(),
+            "timed-out socket must be dropped, not reused"
+        );
+        let closed = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            mailbox.close(Mood::Lonely),
+        )
+        .await;
+        stuck.abort();
+        assert!(closed.is_ok(), "close waited on an already dropped socket");
     }
 
     #[test]
@@ -370,5 +575,84 @@ mod tests {
         assert!(check_url("http://127.0.0.1").is_err());
         assert!(check_url("ws://localhost:4000@evil.com/").is_err());
         assert!(check_url("ws://127.0.0.1@evil.com").is_err());
+    }
+
+    #[tokio::test]
+    async fn recv_times_out_when_server_ignores_keepalive_pings() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/v0/mailbox/1", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            // Upgrade and then hold TCP open without reading or answering pings.
+            let _ws = tokio_tungstenite::accept_async(MaybeTlsStream::Plain(stream))
+                .await
+                .unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        });
+        let mut ws = open(&url).await.unwrap();
+        let started = tokio::time::Instant::now();
+        let err = recv_with_keepalive(&mut ws, std::time::Duration::from_millis(60))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Rendezvous(ref m) if m == "connection timed out"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn allocate_and_claim_time_out_against_silent_server() {
+        let listener =
+            std::sync::Arc::new(tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap());
+        let base = format!("ws://{}", listener.local_addr().unwrap());
+
+        for is_allocate in [true, false] {
+            let paused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let saw_request = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let listener = std::sync::Arc::clone(&listener);
+            let server_paused = std::sync::Arc::clone(&paused);
+            let server_saw = std::sync::Arc::clone(&saw_request);
+            let server = tokio::spawn(async move {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut ws = tokio_tungstenite::accept_async(MaybeTlsStream::Plain(stream))
+                    .await
+                    .unwrap();
+                let expected = if is_allocate {
+                    matches!(next_client(&mut ws).await, Some(ClientMessage::Allocate))
+                } else {
+                    matches!(
+                        next_client(&mut ws).await,
+                        Some(ClientMessage::Claim { .. })
+                    )
+                };
+                assert!(expected, "unexpected RPC frame");
+                server_saw.store(true, std::sync::atomic::Ordering::SeqCst);
+                if !server_paused.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    tokio::time::pause();
+                }
+                std::future::pending::<()>().await;
+            });
+
+            let started = tokio::time::Instant::now();
+            let err = if is_allocate {
+                allocate(&base).await.unwrap_err()
+            } else {
+                Mailbox::claim(&base, 1, None).await.unwrap_err()
+            };
+            let waited = started.elapsed();
+            if paused.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                tokio::time::resume();
+            }
+            server.abort();
+            let _ = server.await;
+            assert!(
+                saw_request.load(std::sync::atomic::Ordering::SeqCst),
+                "server never received the RPC frame before timeout"
+            );
+            assert!(
+                waited >= RPC_WAIT,
+                "RPC timed out before RPC_WAIT ({waited:?})"
+            );
+            assert!(matches!(err, Error::Rendezvous(ref m) if m == "connection timed out"));
+        }
     }
 }

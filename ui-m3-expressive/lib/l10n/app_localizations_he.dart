@@ -288,6 +288,10 @@ class AppLocalizationsHe extends AppLocalizations {
       'כתובת השרת אינה תקפה. היא חייבת להתחיל ב־wss://.';
 
   @override
+  String get errorRateLimited =>
+      'ניסיונות תכופים מדי; יש להמתין רגע ולנסות שוב.';
+
+  @override
   String get errorConnect =>
       'לא ניתן להתחבר למכשיר השני. יש לוודא ששני המכשירים מחוברים לאינטרנט ולנסות שוב.';
 
@@ -369,7 +373,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'שרת המפגש, שרת הממסר ושרת ה־STUN של Cloudflare רואים את כתובת ה־IP שלך, וכך גם המכשיר השני כשמתחברים ישירות (אלא אם מצב פרטיות פועל). אף אחד מהם לא רואה שמות קבצים, תוכן או מפתחות, והשרתים שלנו לא שומרים יומנים. הקבצים עוברים ישירות בין המכשירים כשאפשר, ואחרת דרך שרת הממסר; בכל מקרה הם מוצפנים מקצה לקצה.';
+      'שרת המפגש, שרת הממסר ושרת ה־STUN של Cloudflare רואים את כתובת ה־IP שלך, וכך גם המכשיר השני כשמתחברים ישירות (אלא אם מצב פרטיות פועל). אף אחד מהם לא רואה שמות קבצים, תוכן או מפתחות. השרתים שלנו לא שומרים יומנים משלהם, אבל Cloudflare, שמפעילה אותם, שומרת מדגם של הבקשות עם כתובות ה־IP למשך 31 ימים לפחות. הקבצים עוברים ישירות בין המכשירים כשאפשר, ואחרת דרך שרת הממסר; בכל מקרה הם מוצפנים מקצה לקצה.';
 
   @override
   String get privacyMode => 'הסתרת הכתובת שלי מהמכשיר השני';
@@ -572,6 +576,10 @@ class AppLocalizationsHe extends AppLocalizations {
       'TotalDrop כבר פתוח מחבילת .pkg, .deb או .rpm, ולכן החלון הפתוח הובא לחזית. השתמשו בחבילה אחת בכל פעם: צאו מהחלון הפתוח כדי לפתוח את זו.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'לא ניתן לקרוא חלק מהפריטים מ־Flatpak. בחרו אותם דרך הוספת קבצים, או סגרו את החלון הזה ונסו שוב.';
+
+  @override
   String get sendText => 'שליחת טקסט';
 
   @override
@@ -613,6 +621,9 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get sendClipboardKept => 'הטקסט שכבר הוקלד נשמר; הלוח לא שימש.';
+
+  @override
+  String get sendClipboardFilesKept => 'הקבצים שכבר נבחרו נשמרו; הלוח לא שימש.';
 
   @override
   String get sendTextShortened => 'רק תחילת הטקסט מוצגת; הוא נשלח במלואו.';
@@ -675,4 +686,63 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'הגדרות סוללה';
+
+  @override
+  String get receiveScanQr => 'סריקת קוד QR';
+
+  @override
+  String get receiveScanQrHint => 'כוון את המצלמה אל קוד ה-QR שעל מסך השולח.';
+
+  @override
+  String get receiveCameraDenied =>
+      'הגישה למצלמה לא אושרה. עדיין אפשר להקליד או להדביק את הקוד.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'אין מצלמה זמינה במכשיר זה. הקלד או הדבק את הקוד במקום זאת.';
+
+  @override
+  String get receiveWith => 'קבלה עם TotalDrop';
+
+  @override
+  String get shareText => 'שיתוף טקסט';
+
+  @override
+  String get openLink => 'פתיחת קישור';
+
+  @override
+  String get openLinkTitle => 'לפתוח את הקישור הזה?';
+
+  @override
+  String get openLinkBody => 'הכתובת שלהלן תיפתח בדפדפן שלך.';
+
+  @override
+  String get openLinkConfirm => 'פתיחה';
+
+  @override
+  String get openLinkFailed => 'אף יישום במכשיר זה לא הצליח לפתוח את הקישור.';
+
+  @override
+  String get settingsShortcut => 'קיצור מקלדת';
+
+  @override
+  String get settingsShortcutBody =>
+      'פתיחת TotalDrop מכל מקום כשהטקסט מהלוח מוכן לשליחה. דבר אינו נשלח עד ליצירת קוד.';
+
+  @override
+  String get settingsShortcutUnset => 'לא הוגדר';
+
+  @override
+  String get settingsShortcutSet => 'הגדרת קיצור';
+
+  @override
+  String get settingsShortcutChange => 'שינוי קיצור';
+
+  @override
+  String get settingsShortcutManual =>
+      'שולחן עבודה זה אינו מגדיר מכאן קיצורי יישומים. יש לשייך מקש בהגדרות שולחן העבודה או מנהל החלונות לפקודה:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'העברה זו חורגת ממגבלת הגודל של הממסר המתארח. כבו את מצב הפרטיות להעברה ישירה, או השתמשו בממסר באירוח עצמי.';
 }

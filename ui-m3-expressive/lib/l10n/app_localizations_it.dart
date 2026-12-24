@@ -293,6 +293,10 @@ class AppLocalizationsIt extends AppLocalizations {
       'L\'indirizzo del server non è valido. Deve iniziare con wss://.';
 
   @override
+  String get errorRateLimited =>
+      'Troppi tentativi ravvicinati; attendi un momento e riprova.';
+
+  @override
   String get errorConnect =>
       'Impossibile connettersi all\'altro dispositivo. Controlla che entrambi i dispositivi siano online e riprova.';
 
@@ -378,7 +382,7 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'Il server di incontro, il server di inoltro e il server STUN di Cloudflare vedono il tuo indirizzo IP, e così anche l\'altro dispositivo quando vi connettete direttamente (a meno che la modalità privacy sia attiva). Nessuno di loro vede i nomi dei file, i contenuti o le chiavi, e i nostri server non conservano log. I file passano direttamente tra i dispositivi quando possibile, altrimenti tramite il server di inoltro; in entrambi i casi sono crittografati end-to-end.';
+      'Il server di incontro, il server di inoltro e il server STUN di Cloudflare vedono il tuo indirizzo IP, e così anche l\'altro dispositivo quando vi connettete direttamente (a meno che la modalità privacy sia attiva). Nessuno di loro vede i nomi dei file, i contenuti o le chiavi. I nostri server non conservano log propri, ma Cloudflare, che li gestisce, conserva un campione delle richieste con gli indirizzi IP per almeno 31 giorni. I file passano direttamente tra i dispositivi quando possibile, altrimenti tramite il server di inoltro; in entrambi i casi sono crittografati end-to-end.';
 
   @override
   String get privacyMode => 'Nascondi il mio indirizzo all\'altro dispositivo';
@@ -589,6 +593,10 @@ class AppLocalizationsIt extends AppLocalizations {
       'TotalDrop è già aperto dal pacchetto .pkg, .deb o .rpm, quindi quella finestra è stata portata in primo piano. Usa un solo pacchetto alla volta: chiudi quella finestra per aprire questo.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'Alcuni elementi non possono essere letti dal Flatpak. Sceglili con Aggiungi file, oppure chiudi questa finestra e riprova.';
+
+  @override
   String get sendText => 'Invia testo';
 
   @override
@@ -632,6 +640,10 @@ class AppLocalizationsIt extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'Il testo già scritto è stato mantenuto; gli appunti non sono stati usati.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'I file già selezionati sono stati mantenuti; gli appunti non sono stati usati.';
 
   @override
   String get sendTextShortened =>
@@ -697,4 +709,65 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'Impostazioni batteria';
+
+  @override
+  String get receiveScanQr => 'Scansiona codice QR';
+
+  @override
+  String get receiveScanQrHint =>
+      'Inquadra il codice QR sullo schermo del mittente.';
+
+  @override
+  String get receiveCameraDenied =>
+      'L\'accesso alla fotocamera non è stato consentito. Puoi comunque digitare o incollare il codice.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'Nessuna fotocamera disponibile su questo dispositivo. Digita o incolla il codice.';
+
+  @override
+  String get receiveWith => 'Ricevi con TotalDrop';
+
+  @override
+  String get shareText => 'Condividi testo';
+
+  @override
+  String get openLink => 'Apri link';
+
+  @override
+  String get openLinkTitle => 'Aprire questo link?';
+
+  @override
+  String get openLinkBody => 'L\'indirizzo qui sotto si aprirà nel browser.';
+
+  @override
+  String get openLinkConfirm => 'Apri';
+
+  @override
+  String get openLinkFailed =>
+      'Nessuna app su questo dispositivo ha potuto aprire il link.';
+
+  @override
+  String get settingsShortcut => 'Scorciatoia da tastiera';
+
+  @override
+  String get settingsShortcutBody =>
+      'Apri TotalDrop da qualsiasi punto con il testo degli appunti pronto da inviare. Non viene inviato nulla finché non crei un codice.';
+
+  @override
+  String get settingsShortcutUnset => 'Non impostata';
+
+  @override
+  String get settingsShortcutSet => 'Imposta scorciatoia';
+
+  @override
+  String get settingsShortcutChange => 'Cambia scorciatoia';
+
+  @override
+  String get settingsShortcutManual =>
+      'Questo desktop non imposta da qui le scorciatoie delle applicazioni. Associa un tasto nelle impostazioni del desktop o del gestore di finestre a:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'Questo trasferimento supera il limite di dimensione del relay ospitato. Disattiva la modalità privacy per un trasferimento diretto o usa un relay ospitato in proprio.';
 }

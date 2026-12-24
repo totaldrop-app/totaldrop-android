@@ -281,6 +281,10 @@ class AppLocalizationsSw extends AppLocalizations {
       'Anwani ya seva si sahihi. Lazima ianze na wss://.';
 
   @override
+  String get errorRateLimited =>
+      'Umejaribu mara nyingi mno kwa haraka; subiri kidogo kisha ujaribu tena.';
+
+  @override
   String get errorConnect =>
       'Imeshindwa kuunganisha na kifaa kingine. Hakikisha vifaa vyote viwili viko mtandaoni kisha ujaribu tena.';
 
@@ -363,7 +367,7 @@ class AppLocalizationsSw extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'Seva ya kukutanisha, seva ya kati na seva ya STUN ya Cloudflare huona anwani yako ya IP, na kifaa kingine pia huiona mnapounganishwa moja kwa moja (isipokuwa hali ya faragha imewashwa). Hakuna kati yao anayeona majina ya faili, maudhui au funguo, na seva zetu hazihifadhi kumbukumbu. Faili husafiri moja kwa moja kati ya vifaa inapowezekana, vinginevyo kupitia seva ya kati; kwa njia zote mbili zimesimbwa fiche kutoka mwanzo hadi mwisho.';
+      'Seva ya kukutanisha, seva ya kati na seva ya STUN ya Cloudflare huona anwani yako ya IP, na kifaa kingine pia huiona mnapounganishwa moja kwa moja (isipokuwa hali ya faragha imewashwa). Hakuna kati yao anayeona majina ya faili, maudhui au funguo. Seva zetu hazihifadhi kumbukumbu zao zenyewe, lakini Cloudflare, inayoziendesha, huhifadhi sampuli ya maombi pamoja na anwani za IP kwa angalau siku 31. Faili husafiri moja kwa moja kati ya vifaa inapowezekana, vinginevyo kupitia seva ya kati; kwa njia zote mbili zimesimbwa fiche kutoka mwanzo hadi mwisho.';
 
   @override
   String get privacyMode => 'Ficha anwani yangu kwa kifaa kingine';
@@ -572,6 +576,10 @@ class AppLocalizationsSw extends AppLocalizations {
       'TotalDrop tayari iko wazi kutoka kifurushi cha .pkg, .deb au .rpm, kwa hivyo dirisha hilo limeletwa mbele. Tumia kifurushi kimoja kwa wakati mmoja: funga dirisha hilo ili kufungua hiki.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'Baadhi ya vipengee haviwezi kusomwa kutoka Flatpak. Vichague kupitia Ongeza faili, au funga dirisha hili kisha ujaribu tena.';
+
+  @override
   String get sendText => 'Tuma maandishi';
 
   @override
@@ -615,6 +623,10 @@ class AppLocalizationsSw extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'Maandishi yaliyokwisha andikwa yamebaki; ubao wa kunakili haukutumika.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'Faili zilizokwisha chaguliwa zimebaki; ubao wa kunakili haukutumika.';
 
   @override
   String get sendTextShortened =>
@@ -679,4 +691,66 @@ class AppLocalizationsSw extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'Mipangilio ya betri';
+
+  @override
+  String get receiveScanQr => 'Changanua msimbo wa QR';
+
+  @override
+  String get receiveScanQrHint =>
+      'Elekeza kamera kwenye msimbo wa QR kwenye skrini ya mtumaji.';
+
+  @override
+  String get receiveCameraDenied =>
+      'Ruhusa ya kamera haikutolewa. Bado unaweza kuandika au kubandika msimbo.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'Hakuna kamera inayopatikana kwenye kifaa hiki. Andika au bandika msimbo badala yake.';
+
+  @override
+  String get receiveWith => 'Pokea kwa TotalDrop';
+
+  @override
+  String get shareText => 'Shiriki maandishi';
+
+  @override
+  String get openLink => 'Fungua kiungo';
+
+  @override
+  String get openLinkTitle => 'Fungua kiungo hiki?';
+
+  @override
+  String get openLinkBody =>
+      'Anwani iliyo hapa chini itafunguliwa kwenye kivinjari chako.';
+
+  @override
+  String get openLinkConfirm => 'Fungua';
+
+  @override
+  String get openLinkFailed =>
+      'Hakuna programu kwenye kifaa hiki iliyoweza kufungua kiungo.';
+
+  @override
+  String get settingsShortcut => 'Njia ya mkato ya kibodi';
+
+  @override
+  String get settingsShortcutBody =>
+      'Fungua TotalDrop popote ukiwa na maandishi ya ubao wa kunakili tayari kutumwa. Hakuna kinachotumwa hadi uunde msimbo.';
+
+  @override
+  String get settingsShortcutUnset => 'Haijawekwa';
+
+  @override
+  String get settingsShortcutSet => 'Weka njia ya mkato';
+
+  @override
+  String get settingsShortcutChange => 'Badilisha njia ya mkato';
+
+  @override
+  String get settingsShortcutManual =>
+      'Eneo-kazi hili haliweki njia za mkato za programu kutokea hapa. Unganisha kitufe katika mipangilio ya eneo-kazi au kidhibiti madirisha na amri:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'Uhamisho huu unazidi kikomo cha ukubwa cha kipokezi kilichopangishwa. Zima hali ya faragha kwa uhamisho wa moja kwa moja, au tumia kipokezi unachopangisha mwenyewe.';
 }

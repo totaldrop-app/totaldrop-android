@@ -292,6 +292,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'La dirección del servidor no es válida. Debe empezar por wss://.';
 
   @override
+  String get errorRateLimited =>
+      'Demasiados intentos seguidos; espera un momento y vuelve a intentarlo.';
+
+  @override
   String get errorConnect =>
       'No se pudo conectar con el otro dispositivo. Comprueba que ambos dispositivos estén en línea y vuelve a intentarlo.';
 
@@ -377,7 +381,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'El servidor de encuentro, el servidor de retransmisión y el servidor STUN de Cloudflare ven tu dirección IP, y también el otro dispositivo cuando la conexión es directa (salvo que el modo privacidad esté activado). Ninguno ve los nombres de los archivos, su contenido ni las claves, y nuestros servidores no guardan registros. Los archivos van directamente entre los dispositivos cuando es posible y, si no, a través del servidor de retransmisión; en ambos casos están cifrados de extremo a extremo.';
+      'El servidor de encuentro, el servidor de retransmisión y el servidor STUN de Cloudflare ven tu dirección IP, y también el otro dispositivo cuando la conexión es directa (salvo que el modo privacidad esté activado). Ninguno ve los nombres de los archivos, su contenido ni las claves. Nuestros servidores no guardan registros propios, pero Cloudflare, que los opera, conserva una muestra de las solicitudes con direcciones IP durante al menos 31 días. Los archivos van directamente entre los dispositivos cuando es posible y, si no, a través del servidor de retransmisión; en ambos casos están cifrados de extremo a extremo.';
 
   @override
   String get privacyMode => 'Ocultar mi dirección al otro dispositivo';
@@ -588,6 +592,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'TotalDrop ya está abierto desde el paquete .pkg, .deb o .rpm, así que esa ventana se trajo al frente. Use un solo paquete a la vez: cierre esa ventana para abrir este.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'Algunos elementos no se pueden leer desde el Flatpak. Elíjalos con Añadir archivos o cierre esta ventana y vuelva a intentarlo.';
+
+  @override
   String get sendText => 'Enviar texto';
 
   @override
@@ -630,6 +638,10 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'Se conserva el texto ya escrito; no se usó el portapapeles.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'Se conservan los archivos ya seleccionados; no se usó el portapapeles.';
 
   @override
   String get sendTextShortened =>
@@ -696,4 +708,65 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'Ajustes de batería';
+
+  @override
+  String get receiveScanQr => 'Escanear código QR';
+
+  @override
+  String get receiveScanQrHint =>
+      'Apunta la cámara al código QR en la pantalla del emisor.';
+
+  @override
+  String get receiveCameraDenied =>
+      'No se permitió el acceso a la cámara. Aún puedes escribir o pegar el código.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'No hay cámara disponible en este dispositivo. Escribe o pega el código.';
+
+  @override
+  String get receiveWith => 'Recibir con TotalDrop';
+
+  @override
+  String get shareText => 'Compartir texto';
+
+  @override
+  String get openLink => 'Abrir enlace';
+
+  @override
+  String get openLinkTitle => '¿Abrir este enlace?';
+
+  @override
+  String get openLinkBody => 'La dirección de abajo se abrirá en el navegador.';
+
+  @override
+  String get openLinkConfirm => 'Abrir';
+
+  @override
+  String get openLinkFailed =>
+      'Ninguna aplicación de este dispositivo pudo abrir el enlace.';
+
+  @override
+  String get settingsShortcut => 'Atajo de teclado';
+
+  @override
+  String get settingsShortcutBody =>
+      'Abre TotalDrop desde cualquier lugar con el texto del portapapeles listo para enviar. No se envía nada hasta que crees un código.';
+
+  @override
+  String get settingsShortcutUnset => 'Sin asignar';
+
+  @override
+  String get settingsShortcutSet => 'Asignar atajo';
+
+  @override
+  String get settingsShortcutChange => 'Cambiar atajo';
+
+  @override
+  String get settingsShortcutManual =>
+      'Este escritorio no configura atajos de aplicaciones desde aquí. Asigna una tecla en los ajustes de tu escritorio o gestor de ventanas a:';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'Esta transferencia supera el límite de tamaño del repetidor alojado. Desactiva el modo de privacidad para una transferencia directa o usa un repetidor propio.';
 }

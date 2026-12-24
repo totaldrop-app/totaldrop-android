@@ -295,6 +295,10 @@ class AppLocalizationsFr extends AppLocalizations {
       'L\'adresse du serveur n\'est pas valide. Elle doit commencer par wss://.';
 
   @override
+  String get errorRateLimited =>
+      'Trop de tentatives rapprochées ; patientez un instant puis réessayez.';
+
+  @override
   String get errorConnect =>
       'Impossible de se connecter à l\'autre appareil. Vérifiez que les deux appareils sont en ligne et réessayez.';
 
@@ -380,7 +384,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get settingsPrivacyBody =>
-      'Le serveur de rendez-vous, le serveur relais et le serveur STUN de Cloudflare voient votre adresse IP, tout comme l\'autre appareil lors d\'une connexion directe (sauf si le mode confidentialité est activé). Aucun d\'eux ne voit les noms de fichiers, leur contenu ni les clés, et nos serveurs ne conservent aucun journal. Les fichiers passent directement d\'un appareil à l\'autre quand c\'est possible, sinon par le serveur relais ; ils sont chiffrés de bout en bout dans les deux cas.';
+      'Le serveur de rendez-vous, le serveur relais et le serveur STUN de Cloudflare voient votre adresse IP, tout comme l\'autre appareil lors d\'une connexion directe (sauf si le mode confidentialité est activé). Aucun d\'eux ne voit les noms de fichiers, leur contenu ni les clés. Nos serveurs ne conservent eux-mêmes aucun journal, mais Cloudflare, qui les fait fonctionner, conserve un échantillon des requêtes avec les adresses IP pendant au moins 31 jours. Les fichiers passent directement d\'un appareil à l\'autre quand c\'est possible, sinon par le serveur relais ; ils sont chiffrés de bout en bout dans les deux cas.';
 
   @override
   String get privacyMode => 'Masquer mon adresse à l\'autre appareil';
@@ -594,6 +598,10 @@ class AppLocalizationsFr extends AppLocalizations {
       'TotalDrop est déjà ouvert depuis le paquet .pkg, .deb ou .rpm : cette fenêtre a été ramenée au premier plan. Utilisez un seul paquet à la fois : quittez cette fenêtre pour ouvrir celui-ci.';
 
   @override
+  String get sendFlatpakUnreadable =>
+      'Impossible de lire certains éléments depuis le Flatpak. Choisissez-les avec Ajouter des fichiers, ou fermez cette fenêtre et réessayez.';
+
+  @override
   String get sendText => 'Envoyer du texte';
 
   @override
@@ -638,6 +646,10 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get sendClipboardKept =>
       'Le texte déjà saisi est conservé ; le presse-papiers n’a pas été utilisé.';
+
+  @override
+  String get sendClipboardFilesKept =>
+      'Les fichiers déjà sélectionnés sont conservés ; le presse-papiers n’a pas été utilisé.';
 
   @override
   String get sendTextShortened =>
@@ -703,4 +715,66 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get settingsBackgroundOpen => 'Réglages de batterie';
+
+  @override
+  String get receiveScanQr => 'Scanner le code QR';
+
+  @override
+  String get receiveScanQrHint =>
+      'Pointez l\'appareil photo vers le code QR sur l\'écran de l\'expéditeur.';
+
+  @override
+  String get receiveCameraDenied =>
+      'L\'accès à l\'appareil photo n\'a pas été autorisé. Vous pouvez toujours saisir ou coller le code.';
+
+  @override
+  String get receiveCameraUnavailable =>
+      'Aucun appareil photo n\'est disponible sur cet appareil. Saisissez ou collez le code.';
+
+  @override
+  String get receiveWith => 'Recevoir avec TotalDrop';
+
+  @override
+  String get shareText => 'Partager le texte';
+
+  @override
+  String get openLink => 'Ouvrir le lien';
+
+  @override
+  String get openLinkTitle => 'Ouvrir ce lien ?';
+
+  @override
+  String get openLinkBody =>
+      'L\'adresse ci-dessous s\'ouvrira dans votre navigateur.';
+
+  @override
+  String get openLinkConfirm => 'Ouvrir';
+
+  @override
+  String get openLinkFailed =>
+      'Aucune application sur cet appareil n\'a pu ouvrir le lien.';
+
+  @override
+  String get settingsShortcut => 'Raccourci clavier';
+
+  @override
+  String get settingsShortcutBody =>
+      'Ouvrez TotalDrop de n\'importe où avec le texte du presse-papiers prêt à être envoyé. Rien n\'est envoyé tant que vous ne créez pas de code.';
+
+  @override
+  String get settingsShortcutUnset => 'Non défini';
+
+  @override
+  String get settingsShortcutSet => 'Définir un raccourci';
+
+  @override
+  String get settingsShortcutChange => 'Modifier le raccourci';
+
+  @override
+  String get settingsShortcutManual =>
+      'Ce bureau ne configure pas les raccourcis d\'application d\'ici. Associez une touche dans les paramètres de votre bureau ou gestionnaire de fenêtres à :';
+
+  @override
+  String get errorRelayLimitExceeded =>
+      'Ce transfert dépasse la limite de taille du relais hébergé. Désactivez le mode confidentialité pour un transfert direct ou utilisez un relais auto-hébergé.';
 }

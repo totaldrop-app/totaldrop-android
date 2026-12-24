@@ -511,6 +511,63 @@ def verify_manifest_prohibited_permissions(
     return True, ["No prohibited permissions requested"]
 
 
+def verify_m3_manifest_permissions(
+    content_or_path: str | Path,
+) -> Tuple[bool, List[str]]:
+    """Verifies M3 mobile permission posture (ADR 0023): prohibits ambient/tracking
+    permissions and requires optional hardware features (required='false') whenever
+    runtime CAMERA is declared for QR code scanning (#29)."""
+    m3_prohibited = {
+        "android.permission.RECORD_AUDIO",
+        "com.google.android.gms.permission.AD_ID",
+        "android.permission.ACCESS_ADSERVICES_AD_ID",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+    }
+    ok, msgs = verify_manifest_prohibited_permissions(
+        content_or_path, prohibited_permissions=m3_prohibited
+    )
+    if not ok:
+        return False, msgs
+
+    root = parse_xml_file_or_string(content_or_path)
+    perm_elems = list(root.findall("uses-permission")) + list(
+        root.findall("uses-permission-sdk-23")
+    )
+    sdk23_violations = [
+        f"Prohibited permission requested: {p.attrib.get(f'{{{ANDROID_NS}}}name')} (tools:node != remove)"
+        for p in root.findall("uses-permission-sdk-23")
+        if p.attrib.get(f"{{{ANDROID_NS}}}name") in m3_prohibited
+        and p.attrib.get(f"{{{TOOLS_NS}}}node") != "remove"
+    ]
+    if sdk23_violations:
+        return False, sdk23_violations
+
+    has_camera_perm = any(
+        p.attrib.get(f"{{{ANDROID_NS}}}name") == "android.permission.CAMERA"
+        and p.attrib.get(f"{{{TOOLS_NS}}}node") != "remove"
+        for p in perm_elems
+    )
+    if has_camera_perm:
+        feature_values: dict[str, list[Optional[str]]] = {}
+        for f in root.findall("uses-feature"):
+            fname = f.attrib.get(f"{{{ANDROID_NS}}}name")
+            if fname is not None:
+                feature_values.setdefault(fname, []).append(
+                    f.attrib.get(f"{{{ANDROID_NS}}}required")
+                )
+        violations = []
+        for feat in ("android.hardware.camera", "android.hardware.camera.any"):
+            vals = feature_values.get(feat, [])
+            if not vals or any(v != "false" for v in vals):
+                violations.append(
+                    f"CAMERA permission requires <uses-feature android:name=\"{feat}\" android:required=\"false\"/> (ADR 0023)"
+                )
+        if violations:
+            return False, violations
+    return True, ["M3 permission posture valid (ADR 0023)"]
+
+
 def verify_manifest_explicit_permission_removals(
     content_or_path: str | Path,
     required_removals: Optional[Set[str]] = None,
@@ -1055,7 +1112,7 @@ def run_workspace_audit(repo_root: Optional[Path] = None) -> Dict[str, Dict[str,
     # Permissions
     if m3_manifest.is_file():
         audit_results["permissions"]["m3_zero_prohibited_permissions"] = (
-            verify_manifest_prohibited_permissions(m3_manifest)[0]
+            verify_m3_manifest_permissions(m3_manifest)[0]
         )
     else:
         audit_results["permissions"]["m3_zero_prohibited_permissions"] = False

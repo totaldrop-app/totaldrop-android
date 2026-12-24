@@ -4,11 +4,16 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// TotalDrop's brand colours (the Aurora palette). The app follows the
-/// system's colours when the system offers them (Material You on Android
-/// 12+); these are the fallback and the colours of the logo itself, which
-/// never changes.
+/// TotalDrop's brand colours. The app follows the system's colours when the
+/// system offers them (Material You on Android 12+); the Aurora palette below
+/// is the fallback UI scheme, while the Beam Drop mark keeps its Monochrome
+/// Ink colours in every theme (ADR 0030).
 abstract final class Brand {
+  static const markLight = Color(0xFF14161D);
+  static const markDark = Color(0xFFF2F4F8);
+  static const markOnLight = Color(0xFFFFFFFF);
+  static const markOnDark = Color(0xFF14161D);
+
   static const paper = Color(0xFFF4F2FB);
   static const ink = Color(0xFF22184F);
   static const accent = Color(0xFF6D4AE0);
@@ -231,8 +236,7 @@ ThemeData buildTheme(ColorScheme scheme) {
     ),
     // Material 3 Expressive, part by part as material_ui ships it (ADR
     // 0011). Icon buttons keep their Material 3 size and turn into a
-    // rounded square while pressed. In a text field or a list row they
-    // need KeepIconButtonVariant.
+    // rounded square while pressed.
     iconButtonTheme: const IconButtonThemeData(
       variant: StyleVariant.material3Expressive,
     ),
@@ -286,30 +290,6 @@ class SystemMotion extends StatelessWidget {
         ),
       ),
       child: content,
-    );
-  }
-}
-
-/// Gives an icon button the app theme's style variant back where
-/// material_ui 1.8.0 drops it: InputDecorator (prefix and suffix icons)
-/// and ListTile (leading and trailing) rebuild the icon button theme from
-/// its style alone, so a button there falls back to plain Material 3. The
-/// style those widgets set (their colours, and SystemMotion's duration) is
-/// kept. Remove once material_ui keeps the variant (#259).
-class KeepIconButtonVariant extends StatelessWidget {
-  const KeepIconButtonVariant({super.key, required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final here = IconButtonTheme.of(context);
-    return IconButtonTheme(
-      data: IconButtonThemeData(
-        style: here.style,
-        variant: here.variant ?? Theme.of(context).iconButtonTheme.variant,
-      ),
-      child: child,
     );
   }
 }
