@@ -16,7 +16,7 @@
 
 </div>
 
-Standalone 3-layer Android module for **TotalDrop** (synced with upstream commit `ebe2b19`), combining the shared Rust cryptographic/protocol workspace, the phone/foldable/tablet **Material 3 Expressive** shell (`ui-m3-expressive/`), the dedicated 10-foot **Android TV / Google TV** Jetpack Compose for TV shell (`ui-android-tv/`), and three isolated per-ABI build units (`target-arm64-v8a/`, `target-armeabi-v7a/`, `target-x86_64/`).
+Standalone 3-layer Android module for **TotalDrop** (synced with upstream commit `c16114d`), combining the shared Rust cryptographic/protocol workspace, the phone/foldable/tablet **Material 3 Expressive** shell (`ui-m3-expressive/`), the dedicated 10-foot **Android TV / Google TV** Jetpack Compose for TV shell (`ui-android-tv/`), and three isolated per-ABI build units (`target-arm64-v8a/`, `target-armeabi-v7a/`, `target-x86_64/`).
 
 ---
 
@@ -61,7 +61,7 @@ Standalone 3-layer Android module for **TotalDrop** (synced with upstream commit
 
 ---
 
-## Upstream `ebe2b19` Android Highlights & Security Hardening
+## Upstream `c16114d` Android Highlights & Security Hardening
 
 ### 1. Verified App Links & Strict Receive URI Routing (`#445`)
 - Both `ui-m3-expressive` and `ui-android-tv` declare `android:autoVerify="true"` intent filters for `https://totaldrop.app/r` (verified by Android against `totaldrop.app/.well-known/assetlinks.json` and the Google Play signing certificate) alongside `totaldrop://r`.
