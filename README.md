@@ -24,7 +24,7 @@ Standalone 3-layer Android module for **TotalDrop** (synced with upstream commit
 
 ```text
 05-android/
-├── .github/workflows/ci.yml       # Hardened multi-arch & multi-ABI CI (16 KB ELF, cargo-deny, REUSE, gitleaks)
+├── .github/workflows/ci.yml       # Multi-ABI CI (Flutter checks, Gradle verification, arm64 debug APK, 16 KB ELF/zipalign, Kotlin tests, cargo-deny, REUSE, gitleaks)
 ├── Cargo.toml                     # Rust 2024 workspace (resolver = "3", rust-version = "1.99")
 ├── Cargo.lock                     # Pinned dependency graph shared by all Rust crates & bridge
 ├── rust-toolchain.toml            # Stable Rust toolchain + Android cross-compilation targets
