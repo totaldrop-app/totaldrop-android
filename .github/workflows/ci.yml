@@ -26,6 +26,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   FLUTTER_VERSION: "3.47.8"
+  FLUTTER_SHA256: "baf7dcc5a3dbba60fe863bf493a6cf203195621f7786eaa5a1bba02cd0d87dd2"
 
 jobs:
   rust-bridge:
@@ -341,10 +342,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+      - uses: ./.github/actions/setup-flutter
         with:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
+          flutter-sha256: ${{ env.FLUTTER_SHA256 }}
       - run: flutter pub get --enforce-lockfile
       # Generated from ../l10n/app/: must be committed and current.
       - name: Localizations are current
@@ -393,10 +395,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+      - uses: ./.github/actions/setup-flutter
         with:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
+          flutter-sha256: ${{ env.FLUTTER_SHA256 }}
       - name: Rust toolchain and Android targets
         working-directory: .
         run: rustup show active-toolchain || rustup toolchain install
