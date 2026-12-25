@@ -136,15 +136,16 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // A new activity has a new Flutter engine, which knows no copy from
-        // before: they all go, before any new one is written.
-        copier.clearAll()
         // Multi-window Drag & Drop (#632): cross-app drops route through the
         // same ShareCopier / SharedFiles trust boundary as Share intents.
         installDragDrop()
-        // A share or a shortcut that started the app. Not when the activity
-        // comes back after the system ended it: that intent was handled.
-        if (savedInstanceState == null) take(intent)
+        // Only clear staged copies and consume the launching intent on a fresh
+        // creation. When Android recreates the activity while the process lives,
+        // an in-flight Rust send may still need staged copies not opened yet.
+        if (savedInstanceState == null) {
+            copier.clearAll()
+            take(intent)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

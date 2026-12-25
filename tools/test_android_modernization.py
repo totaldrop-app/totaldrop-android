@@ -898,6 +898,84 @@ class TestLifecycleAndPredictiveBackBoundary(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("copier.clearAll", msg)
 
+    def test_lifecycle_teardown_guards_on_create_clear_all(self) -> None:
+        unguarded_on_create = """
+        class MainActivity : FlutterActivity() {
+            override fun onCreate(savedInstanceState: Bundle?) {
+                super.onCreate(savedInstanceState)
+                copier.clearAll()
+                if (savedInstanceState == null) take(intent)
+            }
+            override fun onDestroy() {
+                if (isFinishing) {
+                    TransferJob.end(this)
+                    copier.clearAll()
+                }
+                super.onDestroy()
+            }
+        }
+        """
+        ok, msg = verify_lifecycle_teardown_guard(unguarded_on_create)
+        self.assertFalse(ok, "Unconditional copier.clearAll() in onCreate must be rejected")
+        self.assertIn("onCreate", msg)
+
+        single_stmt_spoof = """
+        class MainActivity : FlutterActivity() {
+            override fun onCreate(savedInstanceState: Bundle?) {
+                super.onCreate(savedInstanceState)
+                if (savedInstanceState == null) take(intent); copier.clearAll()
+            }
+            override fun onDestroy() {
+                if (isFinishing) {
+                    TransferJob.end(this)
+                    copier.clearAll()
+                }
+                super.onDestroy()
+            }
+        }
+        """
+        ok_spoof, _ = verify_lifecycle_teardown_guard(single_stmt_spoof)
+        self.assertFalse(ok_spoof, "copier.clearAll() after semicolon must not be treated as guarded")
+
+        guarded_on_create = """
+        class MainActivity : FlutterActivity() {
+            override fun onCreate(savedInstanceState: Bundle?) {
+                super.onCreate(savedInstanceState)
+                if (savedInstanceState == null) {
+                    copier.clearAll()
+                    take(intent)
+                }
+            }
+            override fun onDestroy() {
+                if (isFinishing) {
+                    TransferJob.end(this)
+                    copier.clearAll()
+                }
+                super.onDestroy()
+            }
+        }
+        """
+        ok_valid, valid_msg = verify_lifecycle_teardown_guard(guarded_on_create)
+        self.assertTrue(ok_valid, valid_msg)
+
+        single_guarded = """
+        class MainActivity : FlutterActivity() {
+            override fun onCreate(savedInstanceState: Bundle?) {
+                super.onCreate(savedInstanceState)
+                if (savedInstanceState == null) copier.clearAll()
+            }
+            override fun onDestroy() {
+                if (isFinishing) {
+                    TransferJob.end(this)
+                    copier.clearAll()
+                }
+                super.onDestroy()
+            }
+        }
+        """
+        ok_single, single_msg = verify_lifecycle_teardown_guard(single_guarded)
+        self.assertTrue(ok_single, single_msg)
+
     def test_live_m3_main_activity_lifecycle_teardown(self) -> None:
         m3_main = REPO_ROOT / "ui-m3-expressive/android/app/src/main/kotlin/app/totaldrop/totaldrop/MainActivity.kt"
         self.assertTrue(m3_main.is_file())
