@@ -56,7 +56,7 @@ Standalone 3-layer Android module for **TotalDrop** (synced with upstream commit
 ## Architecture Principles
 
 1. **Zero Cryptography or Protocol Parsing Outside Rust**: Neither Dart (`ui-m3-expressive`) nor Kotlin (`ui-android-tv`) performs key generation, hashing, signature verification, transfer-code parsing, or network socket management. All cryptographic handshakes (CPace + ML-KEM-768), chunk integrity checks, and relay-only privacy routing execute inside `crates/totaldrop-*`.
-2. **Zero Telemetry, Ads, or Ambient Permissions**: No analytics SDKs, crash reporters, advertising identifiers (`AD_ID`), camera permissions, or microphone permissions are included in either Android shell.
+2. **Zero Telemetry, Ads, or Ambient Permissions**: No analytics SDKs, crash reporters, advertising identifiers (`AD_ID`), or microphone permissions are included in either Android shell. The phone/tablet app (`ui-m3-expressive`) requests only an optional `CAMERA` permission used strictly for scanning QR codes (`ADR 0023`), while the Android TV app (`ui-android-tv`) includes no camera permission at all.
 3. **Compile-Time Verified Translations (ADR 0008 & ADR 0019)**: All ARB translation catalogs in `l10n/` are compiled directly into `totaldrop-l10n` at build time. Unreviewed drafts of safety-critical strings automatically fall back to English (`needs_english`), and every filename or text payload from a peer passes through `reveal_controls` / `shown_text` so hidden Unicode BiDi or control codepoints (`<U+202E>`) cannot spoof file extensions.
 
 ---

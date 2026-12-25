@@ -999,8 +999,64 @@ def _statements_guarded_by_is_finishing(body: str, required_tokens: Tuple[str, .
     return False
 
 
+def _statements_guarded_by_saved_instance_state_null(
+    body: str, required_tokens: Tuple[str, ...]
+) -> bool:
+    """Returns True when every occurrence of `required_tokens` in `body` is guarded by `savedInstanceState == null`."""
+    guarded_spans: List[Tuple[int, int]] = []
+    for match in re.finditer(r"\bif\s*\(\s*savedInstanceState\s*==\s*null\s*\)", body):
+        pos = match.end()
+        while pos < len(body) and body[pos].isspace():
+            pos += 1
+        if pos < len(body) and body[pos] == "{":
+            block = _extract_braced_block(body, pos)
+            if block is not None:
+                guarded_spans.append((match.start(), block[1] + 1))
+        else:
+            line_end = body.find("\n", pos)
+            stmt_end = line_end if line_end != -1 else len(body)
+            # Limit single-statement guard to the first statement before any `;`.
+            semi = body.find(";", pos, stmt_end)
+            if semi != -1:
+                stmt_end = semi
+            guarded_spans.append((match.start(), stmt_end))
+
+    if guarded_spans:
+        unguarded_parts: List[str] = []
+        cursor = 0
+        for s, e in sorted(guarded_spans):
+            if s > cursor:
+                unguarded_parts.append(body[cursor:s])
+            cursor = max(cursor, e)
+        unguarded_parts.append(body[cursor:])
+        unguarded_text = "\n".join(unguarded_parts)
+        if all(tok not in unguarded_text for tok in required_tokens):
+            return True
+
+    # Also accept top-level `if (savedInstanceState != null) return` before every occurrence.
+    for early_match in re.finditer(r"\bif\s*\(\s*savedInstanceState\s*!=\s*null\s*\)", body):
+        if _brace_depth_at(body, early_match.start()) != 0:
+            continue
+        pos = early_match.end()
+        while pos < len(body) and body[pos].isspace():
+            pos += 1
+        early_end: Optional[int] = None
+        if pos < len(body) and body[pos] == "{":
+            block = _extract_braced_block(body, pos)
+            if block is not None and _has_unconditional_top_level_return(block[0]):
+                early_end = block[1] + 1
+        elif re.match(r"return\b", body[pos:]):
+            early_end = pos + len("return")
+        if early_end is not None and all(
+            tok not in body[: early_match.start()] for tok in required_tokens
+        ):
+            return True
+
+    return False
+
+
 def verify_lifecycle_teardown_guard(content_or_path: str | Path) -> Tuple[bool, str]:
-    """Verifies onDestroy() guards teardown with isFinishing and cleanUpFlutterEngine() does not bypass it."""
+    """Verifies onDestroy() guards teardown with isFinishing and onCreate()/cleanUpFlutterEngine() do not bypass it."""
     code = _mask_string_literals(strip_c_style_comments(read_file_or_string(content_or_path)))
 
     on_destroy_body = _extract_kotlin_method_body(code, "onDestroy")
@@ -1016,6 +1072,20 @@ def verify_lifecycle_teardown_guard(content_or_path: str | Path) -> Tuple[bool, 
             "onDestroy() does not guard TransferJob.end() and copier.clearAll() with isFinishing "
             "(risks killing jobs on configuration changes)",
         )
+
+    on_create_body = _extract_kotlin_method_body(code, "onCreate")
+    if on_create_body is not None:
+        create_teardown = tuple(
+            tok for tok in ("TransferJob.end", "copier.clearAll") if tok in on_create_body
+        )
+        if create_teardown and not _statements_guarded_by_saved_instance_state_null(
+            on_create_body, create_teardown
+        ):
+            return (
+                False,
+                "onCreate() unconditionally calls teardown "
+                f"({', '.join(create_teardown)}) without savedInstanceState == null guard",
+            )
 
     cleanup_body = _extract_kotlin_method_body(code, "cleanUpFlutterEngine")
     if cleanup_body is not None:
@@ -1034,7 +1104,7 @@ def verify_lifecycle_teardown_guard(content_or_path: str | Path) -> Tuple[bool, 
                 f"({', '.join(touches_teardown)}) without isFinishing guard",
             )
 
-    return True, "onDestroy() properly guards TransferJob.end() and copier.clearAll() with isFinishing"
+    return True, "onDestroy(), onCreate(), and cleanUpFlutterEngine() properly guard teardown"
 
 
 def verify_system_bar_contrast_enforcement(content_or_path: str | Path) -> Dict[str, bool]:
