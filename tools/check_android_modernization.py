@@ -1140,12 +1140,9 @@ def run_workspace_audit(repo_root: Optional[Path] = None) -> Dict[str, Dict[str,
     if repo_root is None:
         repo_root = REPO_ROOT
 
-    tv_manifest = repo_root / "ui-android-tv/src/main/AndroidManifest.xml"
     m3_manifest = repo_root / "ui-m3-expressive/android/app/src/main/AndroidManifest.xml"
-    tv_gradle = repo_root / "ui-android-tv/build.gradle.kts"
     m3_gradle = repo_root / "ui-m3-expressive/android/app/build.gradle.kts"
     cargokit_gradle = repo_root / "ui-m3-expressive/rust_builder/android/build.gradle"
-    tv_main = repo_root / "ui-android-tv/src/main/kotlin/app/totaldrop/tv/MainActivity.kt"
     m3_main = repo_root / "ui-m3-expressive/android/app/src/main/kotlin/app/totaldrop/totaldrop/MainActivity.kt"
     m3_theme = repo_root / "ui-m3-expressive/lib/ui/core/theme.dart"
     m3_ui_dir = repo_root / "ui-m3-expressive/lib/ui"
@@ -1170,15 +1167,6 @@ def run_workspace_audit(repo_root: Optional[Path] = None) -> Dict[str, Dict[str,
         audit_results["manifests"]["m3_supports_rtl"] = False
         audit_results["manifests"]["m3_auto_verify_app_links"] = False
 
-    if tv_manifest.is_file():
-        audit_results["manifests"]["tv_predictive_back"] = verify_manifest_predictive_back(tv_manifest)[0]
-        audit_results["manifests"]["tv_supports_rtl"] = verify_manifest_supports_rtl(tv_manifest)[0]
-        audit_results["manifests"]["tv_auto_verify_app_links"] = verify_manifest_app_links(tv_manifest)[0]
-    else:
-        audit_results["manifests"]["tv_predictive_back"] = False
-        audit_results["manifests"]["tv_supports_rtl"] = False
-        audit_results["manifests"]["tv_auto_verify_app_links"] = False
-
     # Permissions
     if m3_manifest.is_file():
         audit_results["permissions"]["m3_zero_prohibited_permissions"] = (
@@ -1187,29 +1175,7 @@ def run_workspace_audit(repo_root: Optional[Path] = None) -> Dict[str, Dict[str,
     else:
         audit_results["permissions"]["m3_zero_prohibited_permissions"] = False
 
-    if tv_manifest.is_file():
-        audit_results["permissions"]["tv_zero_prohibited_granted"] = (
-            verify_manifest_prohibited_permissions(tv_manifest)[0]
-        )
-        audit_results["permissions"]["tv_explicit_removals"] = (
-            verify_manifest_explicit_permission_removals(tv_manifest)[0]
-        )
-    else:
-        audit_results["permissions"]["tv_zero_prohibited_granted"] = False
-        audit_results["permissions"]["tv_explicit_removals"] = False
-
     # Gradle & Tooling
-    if tv_gradle.is_file():
-        audit_results["gradle_and_tooling"]["tv_sdk_versions_api36"] = verify_gradle_sdk_versions(
-            tv_gradle, expected_target=36, expected_compile=36, expected_min=31
-        )[0]
-        audit_results["gradle_and_tooling"]["tv_uncompressed_jnilibs"] = (
-            verify_gradle_use_legacy_packaging_false(tv_gradle)[0]
-        )
-    else:
-        audit_results["gradle_and_tooling"]["tv_sdk_versions_api36"] = False
-        audit_results["gradle_and_tooling"]["tv_uncompressed_jnilibs"] = False
-
     if m3_gradle.is_file():
         audit_results["gradle_and_tooling"]["m3_sdk_versions_api37"] = verify_gradle_sdk_versions(
             m3_gradle, expected_target=37, expected_compile=37, expected_min=35
@@ -1237,16 +1203,6 @@ def run_workspace_audit(repo_root: Optional[Path] = None) -> Dict[str, Dict[str,
     )
 
     # Material 3 & Insets
-    if tv_main.is_file():
-        audit_results["material3_and_insets"]["tv_aurora_dark_palette_no_monet"] = (
-            verify_tv_aurora_theme_integrity(tv_main)[0]
-        )
-        audit_results["material3_and_insets"]["tv_overscan_padding"] = (
-            verify_tv_overscan_padding(tv_main)[0]
-        )
-    else:
-        audit_results["material3_and_insets"]["tv_aurora_dark_palette_no_monet"] = False
-        audit_results["material3_and_insets"]["tv_overscan_padding"] = False
 
     if m3_theme.is_file():
         contrast_info = verify_system_bar_contrast_enforcement(m3_theme)

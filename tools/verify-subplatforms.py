@@ -16,7 +16,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXPECTED_REPO = "totaldrop-android"
 EXPECTED_PLATFORM = "android"
-EXPECTED_UNITS = 10
+EXPECTED_UNITS = 7
 
 
 def main() -> int:

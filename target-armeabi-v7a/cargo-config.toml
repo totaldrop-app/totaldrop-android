@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Isolated Cargo configuration for 32-bit ARMv7 Android (armeabi-v7a / armv7-linux-androideabi)
-# targeting legacy 32-bit ARM phones and 32-bit Android TV / Google TV sticks.
+# targeting legacy 32-bit ARM phones.
 # Usage:
 #   RUSTUP_TOOLCHAIN=stable cargo build --locked --release \
 #     -p rust_lib_totaldrop --target armv7-linux-androideabi \

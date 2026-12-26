@@ -10,13 +10,6 @@
 /target-x86_64/out/
 /target-x86_64/work/
 
-# Android TV Gradle and IDE artifacts
-/ui-android-tv/.gradle/
-/ui-android-tv/build/
-/ui-android-tv/local.properties
-/ui-android-tv/key.properties
-/ui-android-tv/src/main/jniLibs/
-
 # Signing keys and built packages
 *.jks
 *.keystore
