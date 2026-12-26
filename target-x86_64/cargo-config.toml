@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Isolated Cargo configuration for 64-bit x86_64 Android (x86_64-linux-android)
-# targeting Chromebooks (ARCVM), Android PC, Google TV x86, and Android 15+ 16 KB CI emulators.
+# targeting Chromebooks (ARCVM), Android PC, and Android 15+ 16 KB CI emulators.
 # Usage:
 #   RUSTUP_TOOLCHAIN=stable cargo build --locked --release \
 #     -p rust_lib_totaldrop --target x86_64-linux-android \

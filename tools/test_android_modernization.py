@@ -23,14 +23,12 @@ from check_android_modernization import (
     verify_lifecycle_teardown_guard,
     verify_m3_manifest_permissions,
     verify_manifest_app_links,
-    verify_manifest_explicit_permission_removals,
     verify_manifest_predictive_back,
     verify_manifest_prohibited_permissions,
     verify_manifest_supports_rtl,
     verify_standalone_cargo_16kb_page_size,
     verify_system_bar_contrast_enforcement,
     verify_tv_aurora_theme_integrity,
-    verify_tv_overscan_padding,
 )
 
 
@@ -89,16 +87,6 @@ class TestManifestConfigurations(unittest.TestCase):
         ok_link, msg_link = verify_manifest_app_links(m3_manifest)
         self.assertTrue(ok_link, msg_link)
 
-    def test_live_tv_manifest(self) -> None:
-        tv_manifest = REPO_ROOT / "ui-android-tv/src/main/AndroidManifest.xml"
-        self.assertTrue(tv_manifest.is_file())
-        ok_back, msg_back = verify_manifest_predictive_back(tv_manifest)
-        self.assertTrue(ok_back, msg_back)
-        ok_rtl, msg_rtl = verify_manifest_supports_rtl(tv_manifest)
-        self.assertTrue(ok_rtl, msg_rtl)
-        ok_link, msg_link = verify_manifest_app_links(tv_manifest)
-        self.assertTrue(ok_link, msg_link)
-
 
 class TestPermissionInvariants(unittest.TestCase):
     """Tests zero camera/audio/ad permissions in totaldrop-android."""
@@ -140,13 +128,6 @@ class TestPermissionInvariants(unittest.TestCase):
         </manifest>"""
         ok_prohibited, _ = verify_m3_manifest_permissions(prohibited_with_camera)
         self.assertFalse(ok_prohibited)
-
-    def test_live_tv_permission_posture(self) -> None:
-        tv_manifest = REPO_ROOT / "ui-android-tv/src/main/AndroidManifest.xml"
-        ok_prohibited, violations = verify_manifest_prohibited_permissions(tv_manifest)
-        self.assertTrue(ok_prohibited, violations)
-        ok_removals, msgs = verify_manifest_explicit_permission_removals(tv_manifest)
-        self.assertTrue(ok_removals, msgs)
 
 
 class TestGradleBuildConfigurations(unittest.TestCase):
@@ -245,15 +226,6 @@ class TestGradleBuildConfigurations(unittest.TestCase):
         ok, _ = verify_gradle_use_legacy_packaging_false(dotted_override)
         self.assertFalse(ok, "Dotted useLegacyPackaging = true override must be rejected")
 
-    def test_live_tv_gradle_modernization(self) -> None:
-        tv_gradle = REPO_ROOT / "ui-android-tv/build.gradle.kts"
-        ok_sdk, versions = verify_gradle_sdk_versions(
-            tv_gradle, expected_target=36, expected_compile=36, expected_min=31
-        )
-        self.assertTrue(ok_sdk, f"TV SDK configuration unexpected: {versions}")
-        ok_pack, msg_pack = verify_gradle_use_legacy_packaging_false(tv_gradle)
-        self.assertTrue(ok_pack, msg_pack)
-
     def test_live_m3_gradle_modernization(self) -> None:
         m3_gradle = REPO_ROOT / "ui-m3-expressive/android/app/build.gradle.kts"
         ok_sdk, versions = verify_gradle_sdk_versions(
@@ -291,11 +263,6 @@ class TestMaterial3AndInsetsInvariants(unittest.TestCase):
         """
         ok, msgs = verify_tv_aurora_theme_integrity(dynamic_monet_tv)
         self.assertFalse(ok, "Should reject dynamicDarkColorScheme on Android TV")
-
-    def test_live_tv_overscan_padding(self) -> None:
-        tv_main = REPO_ROOT / "ui-android-tv/src/main/kotlin/app/totaldrop/tv/MainActivity.kt"
-        ok, msg = verify_tv_overscan_padding(tv_main)
-        self.assertTrue(ok, msg)
 
     def test_live_flutter_m3_theme_integrity(self) -> None:
         m3_theme = REPO_ROOT / "ui-m3-expressive/lib/ui/core/theme.dart"
@@ -1061,8 +1028,8 @@ class TestWorkspaceAuditCompleteness(unittest.TestCase):
                 for cat, checks in results.items()
                 for name, ok in checks.items()
             }
-            self.assertGreaterEqual(len(all_checks), 23)
-            self.assertIn("manifests.tv_predictive_back", all_checks)
+            self.assertGreaterEqual(len(all_checks), 14)
+            self.assertIn("manifests.m3_predictive_back", all_checks)
             self.assertIn("material3_and_insets.nav_bar_contrast_disabled", all_checks)
             self.assertIn("material3_and_insets.flutter_ime_insets_safe", all_checks)
             self.assertTrue(
@@ -1079,7 +1046,7 @@ class TestWorkspaceAuditCompleteness(unittest.TestCase):
             if not ok
         ]
         self.assertEqual(failed, [], f"Live workspace audit had failing checks: {failed}")
-        self.assertTrue(results["manifests"]["tv_predictive_back"])
+        self.assertTrue(results["manifests"]["m3_predictive_back"])
         self.assertTrue(results["material3_and_insets"]["nav_bar_contrast_disabled"])
 
 
