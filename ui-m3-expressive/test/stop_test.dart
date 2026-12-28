@@ -210,10 +210,7 @@ class _DeferredCancelStream<T> extends Stream<T> {
       onDone: onDone,
       cancelOnError: cancelOnError,
     );
-    final wrapped = _DeferredCancelSubscription<T>(
-      sub,
-      () => cancelled = true,
-    );
+    final wrapped = _DeferredCancelSubscription<T>(sub, () => cancelled = true);
     _subscription = wrapped;
     return wrapped;
   }
