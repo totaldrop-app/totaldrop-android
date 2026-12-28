@@ -110,41 +110,59 @@ object SharedFiles {
         }
     }
 
+    /** Share URIs bounded to [MAX_FILES] plus the count of distinct non-null
+     * URIs omitted by the cap (capped at [MAX_FILES] so adversarial intents
+     * cannot exhaust memory or CPU while still preserving skipped warnings). */
+    internal data class ExtractedUris<U>(
+        val uris: List<U>,
+        val omitted: Int,
+    )
+
     /** The streams of a share intent, in order, each once. Returns empty on
      * malformed or unparcelable extras from external apps. */
-    fun urisOf(intent: Intent): List<Uri> = urisOf(AndroidIntentSource(intent))
+    fun urisOf(intent: Intent): List<Uri> = extractUris(AndroidIntentSource(intent)).uris
 
-    private fun <U> addUpTo(out: MutableSet<U>, item: U?) {
-        if (item != null && out.size < SharedFiles.MAX_FILES) {
+    internal fun <U> urisOf(intent: IntentSource<U>): List<U> = extractUris(intent).uris
+
+    private fun <U> recordUri(
+        out: MutableSet<U>,
+        overflow: MutableSet<U>,
+        item: U?,
+    ) {
+        if (item == null) return
+        if (out.size < MAX_FILES) {
             out.add(item)
+        } else if (item !in out && overflow.size < MAX_FILES) {
+            overflow.add(item)
         }
     }
 
-    internal fun <U> urisOf(intent: IntentSource<U>): List<U> {
+    internal fun <U> extractUris(intent: IntentSource<U>): ExtractedUris<U> {
         val out = LinkedHashSet<U>()
+        val overflow = HashSet<U>()
         try {
             when (intent.action) {
-                Intent.ACTION_SEND -> addUpTo(out, intent.streamUri())
+                Intent.ACTION_SEND -> recordUri(out, overflow, intent.streamUri())
                 Intent.ACTION_SEND_MULTIPLE -> {
                     val items = intent.streamUris()
                     if (items != null) {
                         for (item in items) {
-                            if (out.size >= MAX_FILES) break
-                            addUpTo(out, item)
+                            if (overflow.size >= MAX_FILES) break
+                            recordUri(out, overflow, item)
                         }
                     }
                 }
-                else -> return emptyList()
+                else -> return ExtractedUris(emptyList(), 0)
             }
             // Some apps put the files only in ClipData, which carries the grant.
             for (item in intent.clipUris()) {
-                if (out.size >= MAX_FILES) break
-                addUpTo(out, item)
+                if (overflow.size >= MAX_FILES) break
+                recordUri(out, overflow, item)
             }
         } catch (_: RuntimeException) {
-            return emptyList()
+            return ExtractedUris(emptyList(), 0)
         }
-        return out.toList()
+        return ExtractedUris(out.toList(), overflow.size)
     }
 
     /** Classifies [items] from a multi-window drop: URIs win over text,
@@ -483,6 +501,7 @@ internal class ShareCopyEngine<U>(
     fun copy(
         id: Long,
         uris: List<U>,
+        extraSkipped: Int = 0,
         onRelease: (() -> Unit)? = null,
         done: (SharedFiles.Copied?) -> Unit,
     ) {
@@ -500,7 +519,7 @@ internal class ShareCopyEngine<U>(
                         signal.cancel()
                         null
                     } else {
-                        copyNow(id, gen, uris, dir, signal)
+                        copyNow(id, gen, uris, extraSkipped, dir, signal)
                     }
                 } catch (e: Exception) {
                     dir.deleteRecursively()
@@ -566,6 +585,7 @@ internal class ShareCopyEngine<U>(
         id: Long,
         gen: Long,
         uris: List<U>,
+        extraSkipped: Int,
         dir: File,
         signal: CopySignal,
     ): SharedFiles.Copied? {
@@ -588,7 +608,8 @@ internal class ShareCopyEngine<U>(
             throw IOException("no space")
         }
         val items = ArrayList<SharedFiles.Item>()
-        var skipped = uris.size - usable.size
+        var skipped = ((uris.size - usable.size).toLong() + extraSkipped.coerceAtLeast(0).toLong())
+            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val buffer = ByteArray(1 shl 20)
         for ((uri, name) in usable.zip(names)) {
             if (isCancelled(id, gen)) throw SharedFiles.Stopped(noSpace = false)
@@ -600,7 +621,7 @@ internal class ShareCopyEngine<U>(
                 null
             }
             if (input == null) {
-                skipped += 1
+                if (skipped < Int.MAX_VALUE) skipped += 1
                 continue
             }
             reading[id] = input
@@ -623,7 +644,7 @@ internal class ShareCopyEngine<U>(
                 // This file could not be read to the end: it is left out.
                 if (isCancelled(id, gen)) throw e
                 target.delete()
-                skipped += 1
+                if (skipped < Int.MAX_VALUE) skipped += 1
                 continue
             } finally {
                 reading.remove(id)
@@ -667,15 +688,18 @@ class ShareCopier(
 
     /** Copies [uris] as share [id]; [done] gets the result, or null when
      * nothing could be copied, on the worker. A dropped share gets no
-     * result: no one waits for it. [onRelease], when provided (such as
-     * releasing [android.view.DragAndDropPermissions]), runs in `finally`
-     * once reading completes or aborts. */
+     * result: no one waits for it. [extraSkipped] carries distinct URIs already
+     * omitted by [SharedFiles.extractUris] when an intent exceeds
+     * [SharedFiles.MAX_FILES]. [onRelease], when provided (such as releasing
+     * [android.view.DragAndDropPermissions]), runs in `finally` once reading
+     * completes or aborts. */
     fun copy(
         id: Long,
         uris: List<Uri>,
+        extraSkipped: Int = 0,
         onRelease: (() -> Unit)? = null,
         done: (SharedFiles.Copied?) -> Unit,
-    ) = engine.copy(id, uris, onRelease, done)
+    ) = engine.copy(id, uris, extraSkipped, onRelease, done)
 
     /** The person cannot take these shares, or cleared them: stop and
      * delete their copies. */

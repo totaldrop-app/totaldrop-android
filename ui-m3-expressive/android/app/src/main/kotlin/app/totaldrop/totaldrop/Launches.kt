@@ -68,8 +68,9 @@ class Launches {
         internal fun <U> take(
             intent: SharedFiles.IntentSource<U>,
             launches: Launches,
-            onSharedUris: (List<U>) -> Unit,
+            onSharedUris: (List<U>) -> Unit = {},
             onMalformed: (RuntimeException) -> Unit = {},
+            onSharedBatch: ((SharedFiles.ExtractedUris<U>) -> Unit)? = null,
         ) {
             try {
                 // Reopened from Recents: the share was handled when it came.
@@ -87,7 +88,8 @@ class Launches {
                         ?.takeIf { isReceiveLink(intent.dataScheme, intent.dataHost, intent.dataPath) }
                         ?.let { launches.send(mapOf("link" to it)) }
                     Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
-                        val uris = SharedFiles.urisOf(intent)
+                        val extracted = SharedFiles.extractUris(intent)
+                        val uris = extracted.uris
                         if (SharedFiles.isTextOnly(intent, uris)) {
                             // A text shared from another app (#326): sent as a text.
                             SharedFiles.sharedText(intent)?.let { text ->
@@ -97,7 +99,11 @@ class Launches {
                             return
                         }
                         if (uris.isEmpty()) return
-                        onSharedUris(uris)
+                        if (onSharedBatch != null) {
+                            onSharedBatch(extracted)
+                        } else {
+                            onSharedUris(uris)
+                        }
                     }
                     // Text selected in another app, sent from its selection menu
                     // (#326). Nothing is given back to that app.

@@ -617,6 +617,15 @@ impl Strings {
     /// lay out bidirectional text reliably.
     #[must_use]
     pub fn new(domain: Domain, preferences: &[Locale], numeric: Option<&Locale>) -> Self {
+        Self::new_with_status(domain, preferences, numeric, status())
+    }
+
+    fn new_with_status(
+        domain: Domain,
+        preferences: &[Locale],
+        numeric: Option<&Locale>,
+        status: &Status,
+    ) -> Self {
         if let Some(first) = preferences.first() {
             let tag = first.to_string();
             if PSEUDO.contains(&tag.as_str()) {
@@ -634,7 +643,6 @@ impl Strings {
             tag = TEMPLATE.to_owned();
             chosen = locale::parse(TEMPLATE).unwrap_or(Locale::UNKNOWN);
         }
-        let status = status();
         let domains: &[&str] = match domain {
             Domain::App => &["app"],
             Domain::Cli => &["cli", "app"],
@@ -656,7 +664,10 @@ impl Strings {
                     if status.is_draft(&t, k) {
                         // Safety-critical text is never shown as a draft:
                         // it stays English until a person has reviewed it.
-                        if status.critical.contains(k) {
+                        // If status.json failed to parse, fail closed for all
+                        // non-template messages so no unverified string can
+                        // bypass the English fallback.
+                        if status.error.is_some() || status.critical.contains(k) {
                             continue;
                         }
                         draft = true;
@@ -1406,6 +1417,9 @@ mod tests {
             r#"{"critical":["verificationTitle"],"languages":{"tr":{"draft":[1]}}}"#,
             r#"{"critical":["verificationTitle"],"languages":{"tr":{"noWords":42}}}"#,
         ];
+        let tr: Vec<Locale> = locale::parse("tr").into_iter().collect();
+        let en = Strings::new(Domain::App, &[], None);
+        let expected_en_title = en.get("verificationTitle", &[]);
         for raw in cases {
             let st = parse_status(raw);
             assert!(st.error.is_some(), "expected error for {raw}");
@@ -1420,6 +1434,12 @@ mod tests {
             );
             assert!(!st.is_draft("en", "verificationTitle"));
             assert!(!st.needs_english("en", "verificationTitle"));
+            let s = Strings::new_with_status(Domain::App, &tr, None, &st);
+            assert_eq!(
+                s.get("verificationTitle", &[]),
+                expected_en_title,
+                "Strings must fail closed to English when status.error is set for {raw}"
+            );
         }
 
         let valid = parse_status(
