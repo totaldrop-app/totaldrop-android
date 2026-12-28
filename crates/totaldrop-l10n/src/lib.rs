@@ -89,7 +89,135 @@ pub(crate) fn catalog() -> &'static Catalog {
     })
 }
 
+fn skip_json_ws(bytes: &[u8], pos: &mut usize) {
+    while let Some(b) = bytes.get(*pos) {
+        if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+            *pos = pos.saturating_add(1);
+        } else {
+            break;
+        }
+    }
+}
+
+fn scan_json_string(bytes: &[u8], pos: &mut usize) -> Result<usize, String> {
+    if bytes.get(*pos) != Some(&b'"') {
+        return Err("expected JSON string".to_owned());
+    }
+    let start = *pos;
+    *pos = pos.saturating_add(1);
+    while let Some(b) = bytes.get(*pos) {
+        match b {
+            b'\\' => {
+                *pos = pos.saturating_add(2);
+            }
+            b'"' => {
+                *pos = pos.saturating_add(1);
+                return Ok(start);
+            }
+            _ => {
+                *pos = pos.saturating_add(1);
+            }
+        }
+    }
+    Err("unterminated JSON string".to_owned())
+}
+
+fn skip_json_value(bytes: &[u8], pos: &mut usize, depth: usize) -> Result<(), String> {
+    const MAX_JSON_DEPTH: usize = 64;
+    if depth > MAX_JSON_DEPTH {
+        return Err("JSON nesting too deep".to_owned());
+    }
+    skip_json_ws(bytes, pos);
+    match bytes.get(*pos) {
+        Some(b'"') => {
+            scan_json_string(bytes, pos)?;
+            Ok(())
+        }
+        Some(b'{') => check_json_object_unique_keys(bytes, pos, depth.saturating_add(1)),
+        Some(b'[') => {
+            *pos = pos.saturating_add(1);
+            skip_json_ws(bytes, pos);
+            if bytes.get(*pos) == Some(&b']') {
+                *pos = pos.saturating_add(1);
+                return Ok(());
+            }
+            loop {
+                skip_json_value(bytes, pos, depth.saturating_add(1))?;
+                skip_json_ws(bytes, pos);
+                match bytes.get(*pos) {
+                    Some(b',') => *pos = pos.saturating_add(1),
+                    Some(b']') => {
+                        *pos = pos.saturating_add(1);
+                        return Ok(());
+                    }
+                    _ => return Err("malformed JSON array".to_owned()),
+                }
+            }
+        }
+        Some(_) => {
+            while let Some(b) = bytes.get(*pos) {
+                if matches!(b, b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n') {
+                    break;
+                }
+                *pos = pos.saturating_add(1);
+            }
+            Ok(())
+        }
+        None => Err("unexpected end of JSON".to_owned()),
+    }
+}
+
+fn check_json_object_unique_keys(
+    bytes: &[u8],
+    pos: &mut usize,
+    depth: usize,
+) -> Result<(), String> {
+    if bytes.get(*pos) != Some(&b'{') {
+        return Err("not a JSON object".to_owned());
+    }
+    *pos = pos.saturating_add(1);
+    skip_json_ws(bytes, pos);
+    if bytes.get(*pos) == Some(&b'}') {
+        *pos = pos.saturating_add(1);
+        return Ok(());
+    }
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        skip_json_ws(bytes, pos);
+        let key_start = scan_json_string(bytes, pos)?;
+        let key_bytes = bytes.get(key_start..*pos).ok_or("malformed JSON key")?;
+        let key_slice = std::str::from_utf8(key_bytes).map_err(|e| e.to_string())?;
+        let key: String = serde_json::from_str(key_slice).map_err(|e| e.to_string())?;
+        if !seen.insert(key.clone()) {
+            return Err(format!("`{key}` appears twice"));
+        }
+        skip_json_ws(bytes, pos);
+        if bytes.get(*pos) != Some(&b':') {
+            return Err("expected ':' after JSON key".to_owned());
+        }
+        *pos = pos.saturating_add(1);
+        skip_json_value(bytes, pos, depth)?;
+        skip_json_ws(bytes, pos);
+        match bytes.get(*pos) {
+            Some(b',') => *pos = pos.saturating_add(1),
+            Some(b'}') => {
+                *pos = pos.saturating_add(1);
+                return Ok(());
+            }
+            _ => return Err("malformed JSON object".to_owned()),
+        }
+    }
+}
+
 fn parse_file(domain: &'static str, json: &str) -> Result<File, String> {
+    let mut pos = 0usize;
+    let bytes = json.as_bytes();
+    skip_json_ws(bytes, &mut pos);
+    check_json_object_unique_keys(bytes, &mut pos, 0)?;
+    skip_json_ws(bytes, &mut pos);
+    if pos != bytes.len() {
+        return Err("trailing data after JSON object".to_owned());
+    }
     let value: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     let object = value.as_object().ok_or("not a JSON object")?;
     let locale = object
@@ -106,10 +234,6 @@ fn parse_file(domain: &'static str, json: &str) -> Result<File, String> {
         let s = v
             .as_str()
             .ok_or_else(|| format!("{locale} `{key}` is not text"))?;
-        // serde_json keeps the last of two equal keys; refuse instead.
-        if json.matches(&format!("\"{key}\":")).count() > 1 {
-            return Err(format!("{locale} `{key}` appears twice"));
-        }
         messages.insert(key.clone(), Message::parse(s));
         raw.insert(key.clone(), s.to_owned());
     }
@@ -127,6 +251,7 @@ fn parse_file(domain: &'static str, json: &str) -> Result<File, String> {
 /// command-line strings.
 #[derive(Debug, Default)]
 pub(crate) struct Status {
+    pub(crate) error: Option<String>,
     pub(crate) critical: BTreeSet<String>,
     pub(crate) reviewed: HashMap<String, bool>,
     pub(crate) draft: HashMap<String, BTreeSet<String>>,
@@ -139,50 +264,59 @@ impl Status {
     /// Whether `key` in language `tag` is a draft nobody has reviewed.
     fn is_draft(&self, tag: &str, key: &str) -> bool {
         tag != TEMPLATE
-            && (!self.reviewed.get(tag).copied().unwrap_or(false)
+            && (self.error.is_some()
+                || !self.reviewed.get(tag).copied().unwrap_or(false)
                 || self.draft.get(tag).is_some_and(|d| d.contains(key)))
     }
 }
 
-pub(crate) fn status() -> &'static Status {
-    static STATUS: OnceLock<Status> = OnceLock::new();
-    STATUS.get_or_init(|| {
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(files::STATUS) else {
-            return Status::default();
-        };
-        let strings = |v: Option<&serde_json::Value>| -> BTreeSet<String> {
-            v.and_then(serde_json::Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|s| s.as_str().map(str::to_owned))
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-        let mut status = Status {
-            critical: strings(value.get("critical")),
-            ..Status::default()
-        };
-        if let Some(languages) = value
-            .get("languages")
-            .and_then(serde_json::Value::as_object)
-        {
-            for (tag, info) in languages {
-                let reviewed = info
-                    .get("reviewed")
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or(false);
-                status.reviewed.insert(tag.clone(), reviewed);
-                status.draft.insert(tag.clone(), strings(info.get("draft")));
-                if let Some(words) = info.get("noWords").and_then(serde_json::Value::as_str) {
-                    status
-                        .no_words
-                        .insert(tag.clone(), words.split('|').map(str::to_owned).collect());
-                }
+fn parse_status(json: &str) -> Status {
+    let value = match serde_json::from_str::<serde_json::Value>(json) {
+        Ok(v) => v,
+        Err(e) => {
+            return Status {
+                error: Some(e.to_string()),
+                ..Status::default()
+            };
+        }
+    };
+    let strings = |v: Option<&serde_json::Value>| -> BTreeSet<String> {
+        v.and_then(serde_json::Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|s| s.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut status = Status {
+        critical: strings(value.get("critical")),
+        ..Status::default()
+    };
+    if let Some(languages) = value
+        .get("languages")
+        .and_then(serde_json::Value::as_object)
+    {
+        for (tag, info) in languages {
+            let reviewed = info
+                .get("reviewed")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            status.reviewed.insert(tag.clone(), reviewed);
+            status.draft.insert(tag.clone(), strings(info.get("draft")));
+            if let Some(words) = info.get("noWords").and_then(serde_json::Value::as_str) {
+                status
+                    .no_words
+                    .insert(tag.clone(), words.split('|').map(str::to_owned).collect());
             }
         }
-        status
-    })
+    }
+    status
+}
+
+pub(crate) fn status() -> &'static Status {
+    static STATUS: OnceLock<Status> = OnceLock::new();
+    STATUS.get_or_init(|| parse_status(files::STATUS))
 }
 
 /// Whether `key` must never be shown as an unreviewed draft (for apps
@@ -205,7 +339,11 @@ pub fn is_draft(tag: &str, key: &str) -> bool {
 /// inherit) holds an unreviewed draft of a safety-critical string.
 #[must_use]
 pub fn needs_english(tag: &str, key: &str) -> bool {
-    if !is_critical(key) {
+    let st = status();
+    if st.error.is_some() {
+        return tag != TEMPLATE;
+    }
+    if !st.critical.contains(key) {
         return false;
     }
     for t in layer_tags(tag) {
@@ -1094,6 +1232,7 @@ mod tests {
     #[test]
     fn drafts_are_per_language_and_key() {
         let status = Status {
+            error: None,
             critical: BTreeSet::from(["verificationTitle".to_owned()]),
             reviewed: HashMap::from([("pt-PT".to_owned(), true), ("pt".to_owned(), false)]),
             draft: HashMap::from([("pt-PT".to_owned(), BTreeSet::from(["newKey".to_owned()]))]),
@@ -1178,5 +1317,35 @@ mod tests {
                 assert_ne!(text, key, "{tag}: `{key}` fell back to key name");
             }
         }
+    }
+
+    #[test]
+    fn parse_file_rejects_duplicate_keys_strictly() {
+        let with_space = r#"{"@@locale":"en","k" : "one","k":"two"}"#;
+        let err_space = parse_file("app", with_space);
+        assert!(
+            matches!(err_space, Err(ref e) if e.contains("appears twice")),
+            "{err_space:?}"
+        );
+        let with_escape = r#"{"@@locale":"en","key":"one","\u006bey":"two"}"#;
+        let err_escape = parse_file("app", with_escape);
+        assert!(
+            matches!(err_escape, Err(ref e) if e.contains("appears twice")),
+            "{err_escape:?}"
+        );
+        let inside_value = r#"{"@@locale":"en","k":"example \"k\": text","@k":{"desc":"x"}}"#;
+        let parsed = parse_file("app", inside_value);
+        assert!(
+            matches!(parsed, Ok(ref f) if f.raw.get("k").map(String::as_str) == Some("example \"k\": text")),
+            "{parsed:?}"
+        );
+    }
+
+    #[test]
+    fn parse_status_fails_closed_on_invalid_json() {
+        let st = parse_status("{not json");
+        assert!(st.error.is_some());
+        assert!(st.is_draft("tr", "verificationTitle"));
+        assert!(!st.is_draft("en", "verificationTitle"));
     }
 }

@@ -63,8 +63,10 @@ class AndroidQrScanner extends QrScanner {
   Future<QrScanResult> scan() async {
     try {
       final reply = await _channel.invokeMapMethod<String, Object?>('scan');
-      final outcome = reply?['outcome'] as String?;
-      final link = reply?['link'] as String?;
+      final rawOutcome = reply?['outcome'];
+      final rawLink = reply?['link'];
+      final outcome = rawOutcome is String ? rawOutcome : null;
+      final link = rawLink is String ? rawLink : null;
       return switch (outcome) {
         'scanned' when link != null => QrScanned(link),
         'denied' => const QrCameraDenied(),

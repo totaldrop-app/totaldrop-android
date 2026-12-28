@@ -64,11 +64,25 @@ class _SettingsViewState extends State<SettingsView> {
   /// Privacy mode is slower; say so before turning it on.
   Future<bool> _confirmPrivacy(BuildContext context) async {
     final l = AppLocalizations.of(context);
+    final (titleL10n, titleDir) = safeL10nWithDirection(
+      context,
+      'privacyModeConfirmTitle',
+    );
+    final (bodyL10n, bodyDir) = safeL10nWithDirection(
+      context,
+      'privacyModeConfirmBody',
+    );
     return await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
-            title: Text(l.privacyModeConfirmTitle),
-            content: Text(l.privacyModeConfirmBody),
+            title: SafeText(
+              titleL10n.privacyModeConfirmTitle,
+              textDirection: titleDir,
+            ),
+            content: SafeText(
+              bodyL10n.privacyModeConfirmBody,
+              textDirection: bodyDir,
+            ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context, false),

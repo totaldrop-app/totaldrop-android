@@ -463,6 +463,8 @@ impl<'a> MapIndex<'a> {
             entries: [(0, &[]); MAX_MAP_KEYS],
             len: 0,
         };
+        let mut other_keys: [&[u8]; MAX_MAP_KEYS] = [&[]; MAX_MAP_KEYS];
+        let mut other_len: usize = 0;
         let mut total: usize = 0;
 
         loop {
@@ -479,7 +481,8 @@ impl<'a> MapIndex<'a> {
             }
 
             // Inspect the map key: unsigned integer keys are indexed and checked
-            // for duplicates; non-u64 keys are skipped like any unknown key.
+            // for duplicates; non-u64 keys are skipped while also rejecting
+            // duplicate raw key encodings without heap allocation.
             let key_start = dec.pos;
             let key_initial = dec.peek()?;
             let key_opt = if (key_initial >> 5) == 0 {
@@ -490,6 +493,20 @@ impl<'a> MapIndex<'a> {
             } else {
                 dec.pos = key_start;
                 dec.skip_value(next_depth)?;
+                let raw_key = dec.buf.get(key_start..dec.pos).ok_or(WireError::Cbor)?;
+                if other_keys
+                    .get(..other_len)
+                    .unwrap_or(&[])
+                    .contains(&raw_key)
+                {
+                    return Err(WireError::Shape);
+                }
+                if let Some(slot) = other_keys.get_mut(other_len) {
+                    *slot = raw_key;
+                    other_len = other_len.saturating_add(1);
+                } else {
+                    return Err(WireError::Limit("map keys"));
+                }
                 None
             };
 

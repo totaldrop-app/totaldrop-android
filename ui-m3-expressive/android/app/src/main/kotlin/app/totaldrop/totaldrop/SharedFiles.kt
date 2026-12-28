@@ -114,17 +114,33 @@ object SharedFiles {
      * malformed or unparcelable extras from external apps. */
     fun urisOf(intent: Intent): List<Uri> = urisOf(AndroidIntentSource(intent))
 
+    private fun <U> addUpTo(out: MutableSet<U>, item: U?) {
+        if (item != null && out.size < SharedFiles.MAX_FILES) {
+            out.add(item)
+        }
+    }
+
     internal fun <U> urisOf(intent: IntentSource<U>): List<U> {
         val out = LinkedHashSet<U>()
         try {
             when (intent.action) {
-                Intent.ACTION_SEND -> intent.streamUri()?.let(out::add)
-                Intent.ACTION_SEND_MULTIPLE ->
-                    intent.streamUris()?.filterNotNull()?.let(out::addAll)
+                Intent.ACTION_SEND -> addUpTo(out, intent.streamUri())
+                Intent.ACTION_SEND_MULTIPLE -> {
+                    val items = intent.streamUris()
+                    if (items != null) {
+                        for (item in items) {
+                            if (out.size >= MAX_FILES) break
+                            addUpTo(out, item)
+                        }
+                    }
+                }
                 else -> return emptyList()
             }
             // Some apps put the files only in ClipData, which carries the grant.
-            intent.clipUris().filterNotNull().let(out::addAll)
+            for (item in intent.clipUris()) {
+                if (out.size >= MAX_FILES) break
+                addUpTo(out, item)
+            }
         } catch (_: RuntimeException) {
             return emptyList()
         }
@@ -218,11 +234,16 @@ object SharedFiles {
         providerUid: Int?,
         ownPackage: String,
         ownUid: Int,
+        encodedAuthority: String? = null,
     ): Boolean =
         scheme == ContentResolver.SCHEME_CONTENT &&
             !authority.isNullOrEmpty() &&
             // content://0@authority/… reaches the same provider.
             '@' !in authority &&
+            (encodedAuthority == null ||
+                (encodedAuthority.isNotEmpty() &&
+                    '@' !in encodedAuthority &&
+                    !encodedAuthority.contains("%40", ignoreCase = true))) &&
             providerPackage != null && providerUid != null &&
             providerPackage != ownPackage &&
             providerUid != ownUid
@@ -236,9 +257,23 @@ object SharedFiles {
      */
     fun safeName(displayName: String?, index: Int): String {
         val fallback = "file-${index + 1}"
-        var name = (displayName ?: "").substringAfterLast('/').substringAfterLast('\\')
-        name = buildString {
-            name.codePoints().forEach { cp ->
+        val tail = (displayName ?: "").substringAfterLast('/').substringAfterLast('\\')
+        // Bound codepoint iteration on oversized untrusted names while keeping
+        // the leading stem and any short extension intact without splitting
+        // UTF-16 surrogate pairs.
+        val maxRawChars = 1024
+        val bounded = if (tail.length <= maxRawChars) {
+            tail
+        } else {
+            val suffixChars = 32
+            var headEnd = maxRawChars - suffixChars
+            if (headEnd > 0 && Character.isHighSurrogate(tail[headEnd - 1])) headEnd -= 1
+            var tailStart = tail.length - suffixChars
+            if (tailStart < tail.length && Character.isLowSurrogate(tail[tailStart])) tailStart += 1
+            tail.substring(0, headEnd) + tail.substring(tailStart)
+        }
+        val name = buildString {
+            bounded.codePoints().forEach { cp ->
                 val type = Character.getType(cp)
                 val hidden = type == Character.CONTROL.toInt() ||
                     type == Character.FORMAT.toInt() ||
@@ -284,6 +319,17 @@ object SharedFiles {
             if (candidate != name) next[key] = n
             candidate
         }
+    }
+
+    /** Sums non-negative known sizes using saturating 64-bit arithmetic so
+     * adversarial providers cannot wrap signed [Long] past the space check. */
+    internal fun saturatingTotalSize(sizes: Iterable<Long?>): Long {
+        var total = 0L
+        for (size in sizes) {
+            if (size == null || size <= 0L) continue
+            total = if (size > Long.MAX_VALUE - total) Long.MAX_VALUE else total + size
+        }
+        return total
     }
 
     /** Copying stopped: the share was dropped, or the disk is full. */
@@ -347,7 +393,13 @@ private class AndroidShareProvider(
 
     override fun isReadable(uri: Uri): Boolean {
         val authority = uri.authority
-        val info = authority?.takeIf { '@' !in it }?.let {
+        val encodedAuthority = uri.encodedAuthority
+        val info = authority?.takeIf {
+            '@' !in it &&
+                !encodedAuthority.isNullOrEmpty() &&
+                '@' !in encodedAuthority &&
+                !encodedAuthority.contains("%40", ignoreCase = true)
+        }?.let {
             try {
                 packages.resolveContentProvider(it, PackageManager.ComponentInfoFlags.of(0))
             } catch (_: Exception) {
@@ -357,6 +409,7 @@ private class AndroidShareProvider(
         return SharedFiles.acceptable(
             uri.scheme, authority, info?.packageName, info?.applicationInfo?.uid,
             ownPackage, Process.myUid(),
+            encodedAuthority = encodedAuthority,
         )
     }
 
@@ -384,7 +437,17 @@ private class AndroidShareProvider(
 
     override fun openInput(uri: Uri, signal: CopySignal): InputStream? {
         val raw = (signal as AndroidCopySignal).raw
-        return resolver.openAssetFileDescriptor(uri, "r", raw)?.createInputStream()
+        val afd = resolver.openAssetFileDescriptor(uri, "r", raw) ?: return null
+        return try {
+            afd.createInputStream()
+        } catch (e: Exception) {
+            try {
+                afd.close()
+            } catch (_: Exception) {
+                // Preserve the original failure.
+            }
+            throw e
+        }
     }
 
     override fun isOperationCanceled(e: Throwable): Boolean = e is OperationCanceledException
@@ -517,10 +580,13 @@ internal class ShareCopyEngine<U>(
         // A folder of the same number from an earlier run goes first.
         dir.deleteRecursively()
         if (!dir.mkdirs()) throw IOException("cannot create the share folder")
-        // Known sizes must fit with room to spare; an unknown size is
-        // found out while copying, and a full disk fails the copy.
-        val known = meta.sumOf { it.second ?: 0L }
-        if (known > dir.usableSpace - SharedFiles.SPARE_BYTES) throw IOException("no space")
+        // Known sizes must fit with room to spare; saturate to avoid signed
+        // Long overflow when untrusted providers report huge sizes.
+        val known = SharedFiles.saturatingTotalSize(meta.map { it.second })
+        val freeSpace = dir.usableSpace
+        if (freeSpace <= SharedFiles.SPARE_BYTES || known > freeSpace - SharedFiles.SPARE_BYTES) {
+            throw IOException("no space")
+        }
         val items = ArrayList<SharedFiles.Item>()
         var skipped = uris.size - usable.size
         val buffer = ByteArray(1 shl 20)

@@ -101,7 +101,7 @@ fn format_key_id(id: &[u8; 8]) -> String {
     out
 }
 
-fn sanitize_for_display(text: &str) -> String {
+pub(crate) fn sanitize_for_display(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         let code = u32::from(c);

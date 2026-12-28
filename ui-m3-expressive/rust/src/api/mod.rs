@@ -3,5 +3,7 @@
 //
 //! Functions and types exposed to Dart.
 
+#![forbid(unsafe_code)]
+
 pub mod l10n;
 pub mod transfer;

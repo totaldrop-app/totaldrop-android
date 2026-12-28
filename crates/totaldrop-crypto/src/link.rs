@@ -32,7 +32,7 @@ use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use hmac::{Hmac, Mac};
 use sha2::{Digest as _, Sha256};
 use subtle::ConstantTimeEq as _;
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -278,8 +278,9 @@ fn seal_link_manifest_with_salt(
     }
     let aad = manifest_aad(container_id, salt);
     let mut seal_key = derive_manifest_seal_key(key, container_id, salt);
-    let cipher = ChaCha20Poly1305::new(&Key::from(seal_key));
+    let k = Zeroizing::new(Key::from(seal_key));
     seal_key.zeroize();
+    let cipher = ChaCha20Poly1305::new(&k);
     let nonce = Nonce::from(MANIFEST_NONCE);
     let body = cipher
         .encrypt(
@@ -336,8 +337,9 @@ pub fn open_link_manifest(
     let salt: &[u8; MANIFEST_SALT_SIZE] = salt_slice.try_into().map_err(|_| Error::Malformed)?;
     let aad = manifest_aad(container_id, salt);
     let mut seal_key = derive_manifest_seal_key(key, container_id, salt);
-    let cipher = ChaCha20Poly1305::new(&Key::from(seal_key));
+    let k = Zeroizing::new(Key::from(seal_key));
     seal_key.zeroize();
+    let cipher = ChaCha20Poly1305::new(&k);
     let nonce = Nonce::from(MANIFEST_NONCE);
     cipher
         .decrypt(

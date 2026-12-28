@@ -36,12 +36,14 @@ internal fun pickStableAddresses(
 
 /** Picks the first unicast IPv4 default gateway from `(isDefaultRoute, gateway)`
  * pairs (#406, decision 0018). Point-to-point cellular routes (`0.0.0.0`),
- * loopback, multicast, broadcast, and IPv6 gateways are ignored. */
+ * loopback, link-local (`169.254.0.0/16`), multicast, broadcast, and IPv6
+ * gateways are ignored. */
 internal fun pickIpv4Gateway(routes: Iterable<Pair<Boolean, InetAddress?>>): String? {
     for ((isDefault, gateway) in routes) {
         if (!isDefault || gateway !is Inet4Address) continue
         if (gateway.isAnyLocalAddress ||
             gateway.isLoopbackAddress ||
+            gateway.isLinkLocalAddress ||
             gateway.isMulticastAddress
         ) {
             continue

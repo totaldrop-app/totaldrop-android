@@ -142,7 +142,8 @@ impl DeviceKeys {
     }
 
     fn kem_decapsulation_key(&self) -> ml_kem::DecapsulationKey<MlKem768> {
-        ml_kem::DecapsulationKey::<MlKem768>::from_seed(Seed::from(self.kem_seed))
+        let seed = Zeroizing::new(Seed::from(self.kem_seed));
+        ml_kem::DecapsulationKey::<MlKem768>::from_seed(*seed)
     }
 
     /// The 1184-byte ML-KEM-768 encapsulation key.

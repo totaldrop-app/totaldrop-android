@@ -37,6 +37,10 @@ class _Rust implements RustLibApi {
   };
 
   @override
+  bool crateApiL10NNeedsEnglish({required String tag, required String key}) =>
+      false;
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

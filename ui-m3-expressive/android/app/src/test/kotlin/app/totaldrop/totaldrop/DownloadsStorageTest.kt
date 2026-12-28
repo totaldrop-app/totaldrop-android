@@ -59,4 +59,30 @@ class DownloadsStorageTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun scannablePathsRejectsSymlinksAndPathsOutsideAllowedRoots() {
+        val base = Files.createTempDirectory("totaldrop-scan-roots")
+        val allowed = base.resolve("TotalDrop").also { Files.createDirectories(it) }
+        val outside = base.resolve("outside").also { Files.createDirectories(it) }
+        try {
+            val realInside = allowed.resolve("ok.jpg").also { Files.writeString(it, "ok") }
+            val realOutside = outside.resolve("secret.txt").also { Files.writeString(it, "secret") }
+            val fileLink = allowed.resolve("link.txt")
+            Files.createSymbolicLink(fileLink, realOutside)
+            val dirLink = allowed.resolve("dirlink")
+            Files.createSymbolicLink(dirLink, outside)
+            val selfLoop = allowed.resolve("loop")
+            Files.createSymbolicLink(selfLoop, allowed)
+
+            val result = DownloadsStorage.scannablePaths(
+                listOf(allowed.toString(), fileLink.toString(), dirLink.toString(), realOutside.toString()),
+                allowedRoots = listOf(allowed),
+            )
+
+            assertEquals(setOf(realInside.toRealPath().toString()), result.toSet())
+        } finally {
+            base.toFile().deleteRecursively()
+        }
+    }
 }

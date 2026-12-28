@@ -15,19 +15,20 @@ class NetworkBridgeTest {
         val v6Default = true to InetAddress.getByName("fe80::1")
         val unspecified = true to InetAddress.getByName("0.0.0.0")
         val loopback = true to InetAddress.getByName("127.0.0.1")
+        val linkLocal = true to InetAddress.getByName("169.254.1.1")
         val multicast = true to InetAddress.getByName("224.0.0.1")
         val broadcast = true to InetAddress.getByName("255.255.255.255")
         val wifiRouter = true to InetAddress.getByName("192.168.1.1")
 
         assertNull(
             pickIpv4Gateway(
-                listOf(nonDefault, v6Default, unspecified, loopback, multicast, broadcast),
+                listOf(nonDefault, v6Default, unspecified, loopback, linkLocal, multicast, broadcast),
             ),
         )
         assertEquals(
             "192.168.1.1",
             pickIpv4Gateway(
-                listOf(nonDefault, v6Default, unspecified, wifiRouter),
+                listOf(nonDefault, v6Default, unspecified, linkLocal, wifiRouter),
             ),
         )
     }

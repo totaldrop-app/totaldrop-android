@@ -3,6 +3,7 @@
 
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/app_localizations.dart';
@@ -27,6 +28,9 @@ import 'theme.dart';
     case ErrorKind.invalidOffer:
       final (l, dir) = safeL10nWithDirection(context, 'errorInvalidOffer');
       return (l.errorInvalidOffer, dir);
+    case ErrorKind.textDamaged:
+      final (l, dir) = safeL10nWithDirection(context, 'errorTextDamaged');
+      return (l.errorTextDamaged, dir);
     default:
       final l = AppLocalizations.of(context);
       final text = switch (kind) {
@@ -631,4 +635,26 @@ class DoneBadge extends StatelessWidget {
     size: AdaptivePaneLayout.isTabletopOf(context) ? 96 : 140,
     done: true,
   );
+}
+
+const _sensitiveClipboardChannel = MethodChannel('app.totaldrop/clipboard');
+
+/// Copies [text] marked `EXTRA_IS_SENSITIVE` on Android 13+ so clipboard
+/// previews hide transfer codes and received text. Falls back to
+/// [Clipboard.setData] only when the native channel is unavailable (such as
+/// host unit/widget tests).
+Future<void> copySensitiveText(String text, {String label = ''}) async {
+  try {
+    final copied = await _sensitiveClipboardChannel.invokeMethod<bool>(
+      'setSensitive',
+      <String, String>{'label': label, 'text': text},
+    );
+    if (copied == true) return;
+    throw PlatformException(
+      code: 'CLIPBOARD_UNAVAILABLE',
+      message: 'Could not write sensitive clipboard item',
+    );
+  } on MissingPluginException {
+    await Clipboard.setData(ClipboardData(text: text));
+  }
 }

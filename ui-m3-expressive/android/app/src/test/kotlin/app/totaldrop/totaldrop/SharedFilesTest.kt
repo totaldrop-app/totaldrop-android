@@ -516,4 +516,72 @@ class SharedFilesTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun saturatingTotalSizePreventsLongOverflow() {
+        assertEquals(
+            Long.MAX_VALUE,
+            SharedFiles.saturatingTotalSize(listOf(Long.MAX_VALUE, 1L, 100L)),
+        )
+        assertEquals(
+            Long.MAX_VALUE,
+            SharedFiles.saturatingTotalSize(listOf(Long.MAX_VALUE, Long.MAX_VALUE)),
+        )
+        assertEquals(15L, SharedFiles.saturatingTotalSize(listOf(null, -5L, 10L, 5L)))
+    }
+
+    @Test
+    fun encodedAuthorityWithUserInfoIsRefused() {
+        assertFalse(
+            SharedFiles.acceptable(
+                "content",
+                "media",
+                media,
+                10_050,
+                own,
+                ownUid,
+                encodedAuthority = "0%40media",
+            ),
+        )
+        assertFalse(
+            SharedFiles.acceptable(
+                "content",
+                "media",
+                media,
+                10_050,
+                own,
+                ownUid,
+                encodedAuthority = "0@media",
+            ),
+        )
+        assertTrue(
+            SharedFiles.acceptable(
+                "content",
+                "media",
+                media,
+                10_050,
+                own,
+                ownUid,
+                encodedAuthority = "media",
+            ),
+        )
+    }
+
+    @Test
+    fun urisOfCapsCollectionAtMaxFiles() {
+        val huge = List(SharedFiles.MAX_FILES + 250) { "content://media/$it" }
+        val intent = FakeIntent(
+            action = Intent.ACTION_SEND_MULTIPLE,
+            streamUrisProvider = { huge },
+        )
+        assertEquals(SharedFiles.MAX_FILES, SharedFiles.urisOf(intent).size)
+    }
+
+    @Test
+    fun oversizedDisplayNameIsBoundedAndKeepsExtension() {
+        val name = SharedFiles.safeName("😀".repeat(20_000) + ".pdf", 0)
+        assertTrue(name.endsWith(".pdf"))
+        assertTrue(name.toByteArray(Charsets.UTF_8).size <= SharedFiles.MAX_NAME_BYTES)
+        assertEquals(name, String(name.toByteArray(Charsets.UTF_8), Charsets.UTF_8))
+    }
 }

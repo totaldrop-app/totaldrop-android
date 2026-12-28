@@ -336,6 +336,7 @@ class SendViewModel extends ChangeNotifier {
     _text = v;
     _textBytes = null;
     textNotice = TextNotice.none;
+    if (v.isEmpty) clearShownTextCache();
     notifyListeners();
   }
 
@@ -438,7 +439,7 @@ class SendViewModel extends ChangeNotifier {
     _sub = _repo
         .runSend(session, stopper)
         .listen(
-          _onEvent,
+          (e) => _onEvent(generation, e),
           onError: (Object e) {
             if (generation != _generation) return;
             _fail(
@@ -464,7 +465,8 @@ class SendViewModel extends ChangeNotifier {
         );
   }
 
-  void _onEvent(TransferEvent e) {
+  void _onEvent(int generation, TransferEvent e) {
+    if (generation != _generation) return;
     switch (e.kind) {
       case EventKind.waiting:
         stage = SendStage.waiting;

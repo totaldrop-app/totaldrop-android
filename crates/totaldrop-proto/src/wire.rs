@@ -16,6 +16,23 @@ use crate::cbor::{Decoder, Encoder, MapIndex, RECURSION_LIMIT};
 /// envelope headroom, matching `totaldrop_crypto::channel::MAX_SESSION_MESSAGE` (#767).
 pub const MAX_CONTROL_MESSAGE: usize = crate::limits::MAX_MANIFEST_BYTES + 1024;
 
+/// Maximum UTF-8 byte length copied into [`WireError::UnknownType`].
+const MAX_UNKNOWN_TYPE_BYTES: usize = 64;
+
+/// Maximum bitmap byte length accepted per entry in `Control::Accept`.
+const MAX_WANTED_BITMAP_BYTES: usize = crate::limits::MAX_ENTRIES.div_ceil(8);
+
+fn truncate_utf8(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_owned();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end = end.saturating_sub(1);
+    }
+    s.get(..end).unwrap_or("").to_owned()
+}
+
 /// Why a message could not be decoded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WireError {
@@ -190,7 +207,10 @@ impl ClientMessage {
             "close" => Ok(ClientMessage::Close {
                 mood: Mood::parse(&f.text(1)?, 1)?,
             }),
-            other => Err(WireError::UnknownType(other.to_owned())),
+            other => Err(WireError::UnknownType(truncate_utf8(
+                other,
+                MAX_UNKNOWN_TYPE_BYTES,
+            ))),
         }
     }
 }
@@ -298,12 +318,16 @@ impl ServerMessage {
                 mailbox: f.array(1)?,
             }),
             "message" => {
+                let phase = f.text(1)?;
+                if phase.is_empty() || phase.len() > MAX_PHASE {
+                    return Err(WireError::Field(1));
+                }
                 let body = f.bytes(2)?;
                 if body.len() > MAX_MAILBOX_BODY {
                     return Err(WireError::Limit("mailbox body"));
                 }
                 Ok(ServerMessage::Message {
-                    phase: f.text(1)?.into_owned(),
+                    phase: phase.into_owned(),
                     body: body.into_owned(),
                 })
             }
@@ -313,7 +337,10 @@ impl ServerMessage {
             "error" => Ok(ServerMessage::Error {
                 reason: f.text(1)?.chars().take(200).collect(),
             }),
-            other => Err(WireError::UnknownType(other.to_owned())),
+            other => Err(WireError::UnknownType(truncate_utf8(
+                other,
+                MAX_UNKNOWN_TYPE_BYTES,
+            ))),
         }
     }
 }
@@ -846,11 +873,14 @@ fn decode_wanted_pair(dec: &mut Decoder<'_>) -> Result<(u64, Vec<u8>), WireError
     if header.is_none() && dec.consume_break()? {
         return Err(WireError::Field(2));
     }
-    let bm = dec.read_bytes(2)?.into_owned();
+    let bm = dec.read_bytes(2)?;
+    if bm.len() > MAX_WANTED_BITMAP_BYTES {
+        return Err(WireError::Limit("wanted bitmap"));
+    }
     if header.is_none() && !dec.consume_break()? {
         return Err(WireError::Field(2));
     }
-    Ok((idx, bm))
+    Ok((idx, bm.into_owned()))
 }
 
 /// A 32-byte wire key (`content_key` in [`Control::Offer`]) that zeroizes on
@@ -1220,7 +1250,10 @@ impl Control {
                 transfer_id: f.array(1)?,
                 reason: f.text(2)?.chars().take(200).collect(),
             }),
-            other => Err(WireError::UnknownType(other.to_owned())),
+            other => Err(WireError::UnknownType(truncate_utf8(
+                other,
+                MAX_UNKNOWN_TYPE_BYTES,
+            ))),
         }
     }
 }
@@ -2772,5 +2805,65 @@ mod tests {
         assert_eq!(format!("{key:?}"), "WireKey(..)");
         assert_eq!(key.as_ref(), &[0x5au8; 32]);
         assert_eq!(key, [0x5au8; 32]);
+    }
+
+    #[test]
+    fn duplicate_non_u64_keys_and_decoder_bounds_are_enforced() {
+        // Duplicate text map key must fail with WireError::Shape.
+        let mut enc = Encoder::with_capacity(32);
+        enc.write_map_len(3);
+        enc.write_uint(0);
+        enc.write_text("allocate");
+        enc.write_text("dup");
+        enc.write_uint(1);
+        enc.write_text("dup");
+        enc.write_uint(2);
+        assert_eq!(
+            ClientMessage::decode(&enc.into_vec()).unwrap_err(),
+            WireError::Shape
+        );
+
+        // ServerMessage::Message enforces non-empty phase <= MAX_PHASE.
+        let empty_phase = ServerMessage::Message {
+            phase: String::new(),
+            body: vec![1],
+        }
+        .encode();
+        assert_eq!(
+            ServerMessage::decode(&empty_phase).unwrap_err(),
+            WireError::Field(1)
+        );
+        let long_phase = ServerMessage::Message {
+            phase: "p".repeat(MAX_PHASE + 1),
+            body: vec![1],
+        }
+        .encode();
+        assert_eq!(
+            ServerMessage::decode(&long_phase).unwrap_err(),
+            WireError::Field(1)
+        );
+
+        // UnknownType is truncated cleanly on a UTF-8 char boundary.
+        let mut unk = Encoder::with_capacity(160);
+        unk.write_map_len(1);
+        unk.write_uint(0);
+        unk.write_text(&"é".repeat(50));
+        let err = ClientMessage::decode(&unk.into_vec()).unwrap_err();
+        assert!(
+            matches!(err, WireError::UnknownType(ref t) if t.len() <= MAX_UNKNOWN_TYPE_BYTES),
+            "expected bounded UnknownType, got {err:?}"
+        );
+
+        // Oversized wanted bitmap in Control::Accept is rejected.
+        let accept = Control::Accept {
+            transfer_id: [1; 16],
+            wanted: vec![(0, vec![0u8; MAX_WANTED_BITMAP_BYTES + 1])],
+            progress: false,
+        }
+        .encode();
+        assert_eq!(
+            Control::decode(&accept).unwrap_err(),
+            WireError::Limit("wanted bitmap")
+        );
     }
 }

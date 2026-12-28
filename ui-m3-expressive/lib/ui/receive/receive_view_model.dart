@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -10,6 +11,11 @@ import '../../data/transfer_repository.dart';
 import '../../src/rust/api/transfer.dart';
 import '../core/l10n.dart';
 
+/// Maximum UTF-8 bytes accepted by [codeFromPaste], matching Rust's
+/// `MAX_NORMALIZE_CODE_BYTES = 65_536`. Oversized text returns empty rather
+/// than truncating into a partial bogus code.
+const maxPasteCodeBytes = 65536;
+
 /// The code in pasted text. A shared message holds more than the code
 /// (it may be the whole share text), so this takes its number and word
 /// group, and falls back to the whole text. Direction marks are dropped:
@@ -17,6 +23,10 @@ import '../core/l10n.dart';
 /// The number may use Arabic-Indic digits (ar, fa, ur keyboards); Rust
 /// reads them as ASCII (`ascii_digits` in totaldrop-proto).
 String codeFromPaste(String text) {
+  if (text.length > maxPasteCodeBytes ||
+      utf8.encode(text).length > maxPasteCodeBytes) {
+    return '';
+  }
   final clean = stripInvisibleFormat(text).trim();
   final match = RegExp(
     r'[0-9\u0660-\u0669\u06F0-\u06F9]+(?:[-\s][a-zA-Z]+){2,3}',
@@ -206,7 +216,7 @@ class ReceiveViewModel extends ChangeNotifier {
         ? _repo.acceptText(o, stopper)
         : _repo.accept(o, dest!, stopper);
     _sub = events.listen(
-      _onEvent,
+      (e) => _onEvent(generation, e),
       onError: (Object e) {
         if (generation != _generation) return;
         _fail(
@@ -246,7 +256,8 @@ class ReceiveViewModel extends ChangeNotifier {
     }
   }
 
-  void _onEvent(TransferEvent e) {
+  void _onEvent(int generation, TransferEvent e) {
+    if (generation != _generation) return;
     switch (e.kind) {
       case EventKind.waiting:
       case EventKind.connected:

@@ -36,6 +36,9 @@ class WebLinksTest {
         assertFalse(WebLinks.isSafeWebUrlString("https://a.com https://b.com"))
         assertFalse(WebLinks.isSafeWebUrlString("https://a.com\n"))
         assertFalse(WebLinks.isSafeWebUrlString("https://a.com\\@evil.com"))
+        assertFalse(WebLinks.isSafeWebUrlString("https://good.example@evil.example/"))
+        assertFalse(WebLinks.isSafeWebUrlString("https://münchen.de/"))
+        assertFalse(WebLinks.isSafeWebUrlString("https://a.com/\u007F"))
         assertFalse(WebLinks.isSafeWebUrlString("https://example.com/" + "a".repeat(2040)))
         assertNull(WebLinks.browserSelectorUri("intent://scan/#Intent;end"))
     }

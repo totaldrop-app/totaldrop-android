@@ -36,6 +36,35 @@ pub(crate) const CODE_NOT_IN_USE: [&str; 3] =
 /// connections in a short time (#394).
 pub(crate) const RATE_LIMITED: &str = "too many requests";
 
+fn has_valid_authority(authority: &str) -> bool {
+    let port_part = if let Some(rest) = authority.strip_prefix('[') {
+        let Some((host, after)) = rest.split_once(']') else {
+            return false;
+        };
+        if host.is_empty() {
+            return false;
+        }
+        if after.is_empty() {
+            return true;
+        }
+        let Some(port) = after.strip_prefix(':') else {
+            return false;
+        };
+        port
+    } else if let Some((host, port)) = authority.split_once(':') {
+        if host.is_empty() || host.ends_with("..") || port.contains(':') {
+            return false;
+        }
+        port
+    } else {
+        return !authority.is_empty() && !authority.ends_with("..");
+    };
+    !port_part.is_empty()
+        && !port_part.starts_with('0')
+        && port_part.bytes().all(|b| b.is_ascii_digit())
+        && port_part.parse::<u16>().is_ok_and(|p| p > 0)
+}
+
 /// Unencrypted `ws://` is accepted only for a server on this machine, for
 /// development and tests. Everything else must be `wss://` (TLS 1.3).
 pub fn check_url(url: &str) -> Result<()> {
@@ -44,11 +73,16 @@ pub fn check_url(url: &str) -> Result<()> {
     let uri: tokio_tungstenite::tungstenite::http::Uri = url
         .parse()
         .map_err(|_| Error::Rendezvous("invalid server address".into()))?;
-    let has_userinfo = uri.authority().is_some_and(|a| a.as_str().contains('@'));
-    if has_userinfo {
+    let authority = uri
+        .authority()
+        .ok_or_else(|| Error::Rendezvous("invalid server address".into()))?;
+    if authority.as_str().contains('@') {
         return Err(Error::Rendezvous(
             "the server address must not contain a user name".into(),
         ));
+    }
+    if !has_valid_authority(authority.as_str()) {
+        return Err(Error::Rendezvous("invalid server address".into()));
     }
     match uri.scheme_str() {
         Some("wss") => Ok(()),
@@ -147,13 +181,36 @@ async fn write_within(ws: &mut Ws, msg: Message, wait: std::time::Duration) -> R
     }
 }
 
-async fn send(ws: &mut Ws, msg: ClientMessage) -> Result<()> {
-    write_within(
-        ws,
-        Message::Binary(msg.encode().into()),
-        RENDEZVOUS_IO_TIMEOUT,
-    )
-    .await
+struct ZeroizingBytes(Vec<u8>);
+
+impl AsRef<[u8]> for ZeroizingBytes {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl Drop for ZeroizingBytes {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+async fn send(ws: &mut Ws, mut msg: ClientMessage) -> Result<()> {
+    let encoded = msg.encode();
+    let sensitive = matches!(msg, ClientMessage::Claim { token: Some(_), .. });
+    if let ClientMessage::Claim {
+        token: Some(ref mut t),
+        ..
+    } = msg
+    {
+        t.zeroize();
+    }
+    let bytes = if sensitive {
+        tokio_tungstenite::tungstenite::Bytes::from_owner(ZeroizingBytes(encoded))
+    } else {
+        encoded.into()
+    };
+    write_within(ws, Message::Binary(bytes), RENDEZVOUS_IO_TIMEOUT).await
 }
 
 /// Wait for the next server message, pinging while idle and failing if the
@@ -183,9 +240,12 @@ async fn recv_with(
             frame = ws.next() => match frame {
                 Some(Ok(Message::Binary(b))) => {
                     return match ServerMessage::decode(&b) {
-                        Ok(ServerMessage::Error { reason }) => {
-                            (Err(Error::Rendezvous(reason)), false)
-                        }
+                        Ok(ServerMessage::Error { reason }) => (
+                            Err(Error::Rendezvous(
+                                crate::relay_directory::sanitize_for_display(&reason),
+                            )),
+                            false,
+                        ),
                         Ok(msg) => (Ok(msg), true),
                         Err(e) => (Err(e.into()), true),
                     };
@@ -575,6 +635,17 @@ mod tests {
         assert!(check_url("http://127.0.0.1").is_err());
         assert!(check_url("ws://localhost:4000@evil.com/").is_err());
         assert!(check_url("ws://127.0.0.1@evil.com").is_err());
+        assert!(check_url("wss://example.com:").is_err());
+        assert!(check_url("wss://example.com:0").is_err());
+        assert!(check_url("wss://example.com:0443").is_err());
+        assert!(check_url("wss://example.com:65536").is_err());
+        assert!(check_url("wss://example.com:65979").is_err());
+        assert!(check_url("wss://example.com:abc").is_err());
+        assert!(check_url("wss://example.com:443;foo").is_err());
+        assert!(check_url("wss://example.com..").is_err());
+        assert!(check_url("wss://example.com..:443").is_err());
+        assert!(check_url("wss://[::1]:").is_err());
+        assert!(check_url("wss://rendezvous.totaldrop.app:443/v0").is_ok());
     }
 
     #[tokio::test]

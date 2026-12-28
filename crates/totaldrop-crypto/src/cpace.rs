@@ -103,10 +103,11 @@ fn generator_string(prs: &[u8], ci: &[u8], sid: &[u8]) -> Vec<u8> {
 /// map the 64 bytes to the group with the ristretto255 one-way map.
 fn calculate_generator(prs: &[u8], ci: &[u8], sid: &[u8]) -> RistrettoPoint {
     let mut input = generator_string(prs, ci, sid);
-    let digest = Sha512::digest(&input);
+    let mut digest = Sha512::digest(&input);
     input.zeroize();
     let mut wide = [0u8; 64];
     wide.copy_from_slice(&digest);
+    digest.zeroize();
     let g = RistrettoPoint::from_uniform_bytes(&wide);
     wide.zeroize();
     g
@@ -196,11 +197,13 @@ impl Cpace {
         let point = CompressedRistretto(peer)
             .decompress()
             .ok_or(Error::Inauthentic)?;
-        let shared = point * self.secret;
+        let mut shared = point * self.secret;
         if shared.is_identity() {
+            shared.zeroize();
             return Err(Error::Inauthentic);
         }
         let mut k = shared.compress().to_bytes();
+        shared.zeroize();
         let (ya, yb) = match self.role {
             Role::Initiator => (self.own_message, peer),
             Role::Responder => (peer, self.own_message),
@@ -214,10 +217,11 @@ impl Cpace {
 /// ISK = SHA-512(lv_cat(DSI_ISK, sid, K) || transcript_ir(Ya, ADa, Yb, ADb)).
 fn isk_ir(sid: &[u8], k: &[u8], ya: &[u8], ada: &[u8], yb: &[u8], adb: &[u8]) -> Isk {
     let mut input = lv_cat(&[DSI_ISK, sid, k, ya, ada, yb, adb]);
-    let digest = Sha512::digest(&input);
+    let mut digest = Sha512::digest(&input);
     input.zeroize();
     let mut out = [0u8; 64];
     out.copy_from_slice(&digest);
+    digest.zeroize();
     Isk(out)
 }
 
