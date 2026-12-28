@@ -85,4 +85,47 @@ class DownloadsStorageTest {
             base.toFile().deleteRecursively()
         }
     }
+
+    @Test
+    fun scannablePathsRejectsSymlinkedAllowedRoot() {
+        val base = Files.createTempDirectory("totaldrop-scan-symlink-root")
+        val outside = base.resolve("outside").also { Files.createDirectories(it) }
+        val rootLink = base.resolve("TotalDrop")
+        try {
+            val secret = outside.resolve("secret.txt").also { Files.writeString(it, "secret") }
+            Files.createSymbolicLink(rootLink, outside)
+
+            val result = DownloadsStorage.scannablePaths(
+                listOf(rootLink.toString(), rootLink.resolve("secret.txt").toString(), secret.toString()),
+                allowedRoots = listOf(rootLink),
+            )
+
+            assertArrayEquals(emptyArray<String>(), result)
+        } finally {
+            base.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun scannablePathsStopsAtGhostPathBudget() {
+        val base = Files.createTempDirectory("totaldrop-scan-ghost-budget")
+        val allowed = base.resolve("TotalDrop").also { Files.createDirectories(it) }
+        try {
+            val trailing = allowed.resolve("after_budget.txt").also { Files.writeString(it, "ok") }
+            val paths = MutableList(DownloadsStorage.MAX_VISITED_FLOOR) { idx ->
+                allowed.resolve("missing_$idx.txt").toString()
+            }
+            paths.add(trailing.toString())
+
+            val result = DownloadsStorage.scannablePaths(
+                paths,
+                limit = 1,
+                allowedRoots = listOf(allowed),
+            )
+
+            assertArrayEquals(emptyArray<String>(), result)
+        } finally {
+            base.toFile().deleteRecursively()
+        }
+    }
 }

@@ -316,6 +316,101 @@ impl<'a> Decoder<'a> {
         usize::try_from(arg).map_err(|_| WireError::Cbor)
     }
 
+    fn read_minimal_definite_arg(&mut self, ai: u8) -> Result<u64, WireError> {
+        let val = self.read_definite_arg(ai)?;
+        let minimal = match ai {
+            0..=23 => true,
+            24 => val >= 24,
+            25 => val > u64::from(u8::MAX),
+            26 => val > u64::from(u16::MAX),
+            27 => val > u64::from(u32::MAX),
+            _ => false,
+        };
+        if !minimal {
+            return Err(WireError::Cbor);
+        }
+        Ok(val)
+    }
+
+    /// Skip a non-`u64` map key (and nested items inside it) while enforcing
+    /// canonical RFC 8949 deterministic encoding so raw-byte comparison equals
+    /// semantic key equality with zero heap allocation:
+    /// - rejects indefinite-length strings/containers and non-minimal ints/lengths
+    /// - rejects floating-point numbers (`ai` 25..=27 on major type 7)
+    /// - enforces strictly ascending raw-byte key order inside nested maps.
+    fn skip_canonical_key(&mut self, depth: usize) -> Result<(), WireError> {
+        let initial = self.read_byte()?;
+        let major = initial >> 5;
+        let ai = initial & 0x1f;
+        match major {
+            0 | 1 => {
+                let _ = self.read_minimal_definite_arg(ai)?;
+                Ok(())
+            }
+            2 | 3 => {
+                let len_u64 = self.read_minimal_definite_arg(ai)?;
+                let len = usize::try_from(len_u64).map_err(|_| WireError::Cbor)?;
+                let bytes = self.read_exact(len)?;
+                if major == 3 {
+                    let _ = core::str::from_utf8(bytes).map_err(|_| WireError::Cbor)?;
+                }
+                Ok(())
+            }
+            4 => {
+                let next_depth = depth.checked_sub(1).ok_or(WireError::Cbor)?;
+                let len_u64 = self.read_minimal_definite_arg(ai)?;
+                let len = usize::try_from(len_u64).map_err(|_| WireError::Cbor)?;
+                if len > self.remaining() {
+                    return Err(WireError::Cbor);
+                }
+                for _ in 0..len {
+                    self.skip_canonical_key(next_depth)?;
+                }
+                Ok(())
+            }
+            5 => {
+                let next_depth = depth.checked_sub(1).ok_or(WireError::Cbor)?;
+                let len_u64 = self.read_minimal_definite_arg(ai)?;
+                let len = usize::try_from(len_u64).map_err(|_| WireError::Cbor)?;
+                if len
+                    .checked_mul(2)
+                    .is_none_or(|need| need > self.remaining())
+                {
+                    return Err(WireError::Cbor);
+                }
+                let mut prev_key: Option<&'a [u8]> = None;
+                for _ in 0..len {
+                    let k_start = self.pos;
+                    self.skip_canonical_key(next_depth)?;
+                    let k_bytes = self.buf.get(k_start..self.pos).ok_or(WireError::Cbor)?;
+                    if prev_key.is_some_and(|prev| prev >= k_bytes) {
+                        return Err(WireError::Shape);
+                    }
+                    prev_key = Some(k_bytes);
+                    self.skip_canonical_key(next_depth)?;
+                }
+                Ok(())
+            }
+            6 => {
+                let next_depth = depth.checked_sub(1).ok_or(WireError::Cbor)?;
+                let _ = self.read_minimal_definite_arg(ai)?;
+                self.skip_canonical_key(next_depth)
+            }
+            7 => match ai {
+                0..=23 => Ok(()),
+                24 => {
+                    let v = self.read_byte()?;
+                    if v < 32 {
+                        return Err(WireError::Cbor);
+                    }
+                    Ok(())
+                }
+                _ => Err(WireError::Cbor),
+            },
+            _ => Err(WireError::Cbor),
+        }
+    }
+
     /// Read a `u64` (major type 0 only), mapping any other valid CBOR item to `WireError::Field(key)`.
     pub(crate) fn read_u64(&mut self, key: u64) -> Result<u64, WireError> {
         match self.read_head()? {
@@ -481,8 +576,9 @@ impl<'a> MapIndex<'a> {
             }
 
             // Inspect the map key: unsigned integer keys are indexed and checked
-            // for duplicates; non-u64 keys are skipped while also rejecting
-            // duplicate raw key encodings without heap allocation.
+            // for duplicates by decoded value; non-u64 keys must use canonical
+            // deterministic encoding so raw-byte deduplication catches all
+            // semantic duplicates without heap allocation.
             let key_start = dec.pos;
             let key_initial = dec.peek()?;
             let key_opt = if (key_initial >> 5) == 0 {
@@ -492,7 +588,7 @@ impl<'a> MapIndex<'a> {
                 }
             } else {
                 dec.pos = key_start;
-                dec.skip_value(next_depth)?;
+                dec.skip_canonical_key(next_depth)?;
                 let raw_key = dec.buf.get(key_start..dec.pos).ok_or(WireError::Cbor)?;
                 if other_keys
                     .get(..other_len)
@@ -589,5 +685,114 @@ impl<'a> MapIndex<'a> {
 
     pub(crate) fn kind(&self) -> Result<Cow<'a, str>, WireError> {
         self.text(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_u64_map_keys_reject_non_canonical_and_equivalent_duplicates() {
+        let cases: [(&str, &[u8]); 11] = [
+            (
+                "non-minimal text",
+                &[0xa2, 0x61, b'a', 0x01, 0x78, 0x01, b'a', 0x02],
+            ),
+            (
+                "indefinite text",
+                &[0xa2, 0x61, b'a', 0x01, 0x7f, 0x61, b'a', 0xff, 0x02],
+            ),
+            (
+                "non-minimal bytes",
+                &[0xa2, 0x41, 0x61, 0x01, 0x58, 0x01, 0x61, 0x02],
+            ),
+            (
+                "indefinite bytes",
+                &[0xa2, 0x41, 0x61, 0x01, 0x5f, 0x41, 0x61, 0xff, 0x02],
+            ),
+            ("non-minimal negint", &[0xa2, 0x20, 0x01, 0x38, 0x00, 0x02]),
+            (
+                "indefinite array key",
+                &[0xa2, 0x81, 0x01, 0x01, 0x9f, 0x01, 0xff, 0x02],
+            ),
+            (
+                "non-minimal nested map key",
+                &[0xa2, 0xa1, 0x00, 0x01, 0x01, 0xa1, 0x18, 0x00, 0x01, 0x02],
+            ),
+            (
+                "reordered nested map key",
+                &[
+                    0xa2, 0xa2, 0x00, 0x01, 0x01, 0x02, 0x01, 0xa2, 0x01, 0x02, 0x00, 0x01, 0x02,
+                ],
+            ),
+            (
+                "float f16 vs f32",
+                &[
+                    0xa2, 0xf9, 0x00, 0x00, 0x01, 0xfa, 0x00, 0x00, 0x00, 0x00, 0x02,
+                ],
+            ),
+            (
+                "tag with non-minimal text",
+                &[0xa2, 0xc0, 0x61, b'a', 0x01, 0xc0, 0x78, 0x01, b'a', 0x02],
+            ),
+            (
+                "indefinite outer map dup text",
+                &[0xbf, 0x61, b'a', 0x01, 0x78, 0x01, b'a', 0x02, 0xff],
+            ),
+        ];
+
+        for (label, raw) in cases {
+            assert!(
+                MapIndex::decode_top(raw).is_err(),
+                "{label} should have been rejected"
+            );
+        }
+
+        // Exact same canonical non-u64 key is rejected with WireError::Shape.
+        assert_eq!(
+            MapIndex::decode_top(&[0xa2, 0x61, b'a', 0x01, 0x61, b'a', 0x02]).err(),
+            Some(WireError::Shape)
+        );
+    }
+
+    #[test]
+    fn non_u64_map_key_limits_and_nested_value_keys_work() {
+        let build = |count: usize| {
+            let mut enc = Encoder::with_capacity(count.saturating_mul(6).saturating_add(4));
+            enc.write_map_len(count);
+            for i in 0..count {
+                enc.write_text(&format!("k{i}"));
+                enc.write_uint(0);
+            }
+            enc.into_vec()
+        };
+        assert!(MapIndex::decode_top(&build(MAX_MAP_KEYS)).is_ok());
+        assert_eq!(
+            MapIndex::decode_top(&build(MAX_MAP_KEYS + 1)).err(),
+            Some(WireError::Limit("map keys"))
+        );
+
+        // Nested maps in values may reuse key names without colliding with the outer map.
+        // {"a": {"x": 1}, "b": {"x": 2}, "dup": {"dup": 1}}
+        let mut nested = Encoder::with_capacity(48);
+        nested.write_map_len(3);
+        nested.write_text("a");
+        nested.write_map_len(1);
+        nested.write_text("x");
+        nested.write_uint(1);
+        nested.write_text("b");
+        nested.write_map_len(1);
+        nested.write_text("x");
+        nested.write_uint(2);
+        nested.write_text("dup");
+        nested.write_map_len(1);
+        nested.write_text("dup");
+        nested.write_uint(1);
+        assert!(MapIndex::decode_top(&nested.into_vec()).is_ok());
+
+        // Canonical nested map key {0: 1, 1: 2} is accepted when unique.
+        let canonical_map_key = [0xa1, 0xa2, 0x00, 0x01, 0x01, 0x02, 0x00];
+        assert!(MapIndex::decode_top(&canonical_map_key).is_ok());
     }
 }

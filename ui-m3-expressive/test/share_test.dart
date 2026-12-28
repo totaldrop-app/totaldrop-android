@@ -61,6 +61,10 @@ class _Rust implements RustLibApi {
       text.startsWith('https://') ? text : null;
 
   @override
+  bool crateApiL10NNeedsEnglish({required String tag, required String key}) =>
+      false;
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

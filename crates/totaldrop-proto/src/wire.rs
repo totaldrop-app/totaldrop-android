@@ -19,9 +19,6 @@ pub const MAX_CONTROL_MESSAGE: usize = crate::limits::MAX_MANIFEST_BYTES + 1024;
 /// Maximum UTF-8 byte length copied into [`WireError::UnknownType`].
 const MAX_UNKNOWN_TYPE_BYTES: usize = 64;
 
-/// Maximum bitmap byte length accepted per entry in `Control::Accept`.
-const MAX_WANTED_BITMAP_BYTES: usize = crate::limits::MAX_ENTRIES.div_ceil(8);
-
 fn truncate_utf8(s: &str, max_bytes: usize) -> String {
     if s.len() <= max_bytes {
         return s.to_owned();
@@ -873,10 +870,11 @@ fn decode_wanted_pair(dec: &mut Decoder<'_>) -> Result<(u64, Vec<u8>), WireError
     if header.is_none() && dec.consume_break()? {
         return Err(WireError::Field(2));
     }
+    // `wanted` bitmaps hold one bit per 1 MiB chunk (up to `MAX_CHUNKS`), not
+    // per manifest entry. Total decoded bytes across all entries are already
+    // bounded by `MAX_CONTROL_MESSAGE`, and `read_bytes` borrows zero-copy for
+    // definite byte strings before cloning into the owned `Vec<u8>`.
     let bm = dec.read_bytes(2)?;
-    if bm.len() > MAX_WANTED_BITMAP_BYTES {
-        return Err(WireError::Limit("wanted bitmap"));
-    }
     if header.is_none() && !dec.consume_break()? {
         return Err(WireError::Field(2));
     }
@@ -2854,16 +2852,36 @@ mod tests {
             "expected bounded UnknownType, got {err:?}"
         );
 
-        // Oversized wanted bitmap in Control::Accept is rejected.
+        // Valid resume bitmaps hold one bit per 1 MiB chunk, so a bitmap larger
+        // than MAX_ENTRIES.div_ceil(8) (12,500 bytes) decodes cleanly as long as
+        // the frame stays within MAX_CONTROL_MESSAGE.
+        let large_bitmap_bytes = crate::limits::MAX_ENTRIES.div_ceil(8) + 1;
         let accept = Control::Accept {
             transfer_id: [1; 16],
-            wanted: vec![(0, vec![0u8; MAX_WANTED_BITMAP_BYTES + 1])],
+            wanted: vec![(0, vec![0xA5u8; large_bitmap_bytes])],
+            progress: false,
+        }
+        .encode();
+        assert!(accept.len() <= MAX_CONTROL_MESSAGE);
+        assert_eq!(
+            Control::decode(&accept).unwrap(),
+            Control::Accept {
+                transfer_id: [1; 16],
+                wanted: vec![(0, vec![0xA5u8; large_bitmap_bytes])],
+                progress: false,
+            }
+        );
+
+        // An Accept frame exceeding MAX_CONTROL_MESSAGE is rejected.
+        let oversized_accept = Control::Accept {
+            transfer_id: [1; 16],
+            wanted: vec![(0, vec![0u8; MAX_CONTROL_MESSAGE])],
             progress: false,
         }
         .encode();
         assert_eq!(
-            Control::decode(&accept).unwrap_err(),
-            WireError::Limit("wanted bitmap")
+            Control::decode(&oversized_accept).unwrap_err(),
+            WireError::Limit("manifest size")
         );
     }
 }

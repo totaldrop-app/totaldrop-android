@@ -264,4 +264,121 @@ class TransferJobTest {
         assertEquals(0, running.finished)
         assertTrue(running.updates.isEmpty())
     }
+
+    @Test
+    fun stoppedByPersonThrowDuringReentrantGenPreservesNewFallback() {
+        val gen1 = TransferJob.prepare(notice)
+        var gen2 = -1L
+        var cancelled1 = 0
+        var cancelled2 = 0
+        var dismissed = 0
+
+        TransferJob.onStop = {
+            gen2 = TransferJob.prepare(notice)
+            TransferJob.onStop = {}
+            TransferJob.stoppedByPerson(
+                dismiss = {
+                    TransferJob.clearActive()
+                    dismissed += 1
+                },
+                schedule = { _, _ -> { cancelled2 += 1 } },
+            )
+            throw IllegalStateException("gen1 failed after gen2 started")
+        }
+
+        TransferJob.stoppedByPerson(
+            dismiss = {
+                TransferJob.clearActive()
+                dismissed += 1
+            },
+            schedule = { _, _ -> { cancelled1 += 1 } },
+        )
+
+        assertFalse(TransferJob.accepts(gen1))
+        assertTrue(TransferJob.accepts(gen2))
+        assertEquals(1, cancelled1)
+        assertEquals(0, cancelled2)
+        assertEquals(0, dismissed)
+    }
+
+    @Test
+    fun stoppedByPersonScheduleThrowDoesNotPoisonRetry() {
+        val gen = TransferJob.prepare(notice)
+        var attempts = 0
+        var threw = false
+
+        try {
+            TransferJob.stoppedByPerson(
+                dismiss = { TransferJob.clearActive() },
+                schedule = { _, _ ->
+                    attempts += 1
+                    throw IllegalStateException("scheduler unavailable")
+                },
+            )
+        } catch (_: IllegalStateException) {
+            threw = true
+        }
+
+        assertTrue(threw)
+        assertEquals(1, attempts)
+        assertTrue(TransferJob.accepts(gen))
+
+        var retryScheduled = 0
+        var retryCancelled = 0
+        TransferJob.stoppedByPerson(
+            dismiss = { TransferJob.clearActive() },
+            schedule = { _, _ ->
+                retryScheduled += 1
+                val cancel: () -> Unit = { retryCancelled += 1 }
+                cancel
+            },
+        )
+        assertEquals(1, retryScheduled)
+        TransferJob.clearActive()
+        assertEquals(1, retryCancelled)
+    }
+
+    @Test
+    fun stoppedByPersonSynchronousFallbackDoesNotInvokeStopOrKeepStaleHandle() {
+        val gen = TransferJob.prepare(notice)
+        var dismissed = 0
+        var staleCancelled = 0
+        TransferJob.onStop = { stops += 1 }
+
+        TransferJob.stoppedByPerson(
+            dismiss = {
+                TransferJob.clearActive()
+                dismissed += 1
+            },
+            schedule = { _, action ->
+                action()
+                val cancel: () -> Unit = { staleCancelled += 1 }
+                cancel
+            },
+        )
+
+        assertEquals(1, dismissed)
+        assertEquals(0, stops)
+        assertFalse(TransferJob.accepts(gen))
+        TransferJob.clearActive()
+        assertEquals(0, staleCancelled)
+    }
+
+    @Test
+    fun stoppedBySystemCancelsFallbackScheduledDuringOnStop() {
+        val gen = TransferJob.prepare(notice)
+        var cancelled = 0
+        TransferJob.onStop = {
+            TransferJob.stoppedByPerson(
+                dismiss = { TransferJob.clearActive() },
+                schedule = { _, _ -> { cancelled += 1 } },
+            )
+        }
+
+        val again = TransferJob.stoppedBySystem(gen, JobParameters.STOP_REASON_TIMEOUT)
+
+        assertFalse(again)
+        assertFalse(TransferJob.accepts(gen))
+        assertEquals(1, cancelled)
+    }
 }

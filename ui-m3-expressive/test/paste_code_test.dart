@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The TotalDrop Contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -127,7 +128,22 @@ void main() {
   });
 
   test('oversized clipboard paste returns empty instead of truncating', () {
+    const code = '7-harbor-rocket';
+    final atLimit = '${' ' * (maxPasteCodeBytes - code.length)}$code';
+    final overLimit = ' $atLimit';
+    expect(utf8.encode(atLimit).length, maxPasteCodeBytes);
+    expect(utf8.encode(overLimit).length, maxPasteCodeBytes + 1);
+    expect(codeFromPaste(atLimit), code);
+    expect(codeFromPaste(overLimit), isEmpty);
+    expect(
+      codeFromPaste('a' * maxPasteCodeBytes),
+      hasLength(maxPasteCodeBytes),
+    );
     expect(codeFromPaste('a' * (maxPasteCodeBytes + 1)), isEmpty);
+    expect(
+      codeFromPaste('é' * (maxPasteCodeBytes ~/ 2)),
+      hasLength(maxPasteCodeBytes ~/ 2),
+    );
     expect(codeFromPaste('é' * (maxPasteCodeBytes ~/ 2 + 1)), isEmpty);
   });
 }

@@ -83,18 +83,24 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "setSensitive" -> {
-                        val text = call.argument<String>("text")
-                        val manager = getSystemService(ClipboardManager::class.java)
-                        if (text == null || manager == null) {
-                            result.success(false)
+                        val args = call.arguments as? Map<*, *>
+                        val text = args?.get("text") as? String
+                        val rawLabel = args?.get("label")
+                        val label = if (rawLabel == null) "" else rawLabel as? String
+                        if (args == null || text == null || label == null) {
+                            result.error("bad_args", "expected map with string text and optional string label", null)
                         } else {
-                            val label = call.argument<String>("label") ?: ""
-                            val clip = ClipData.newPlainText(label, text)
-                            clip.description.extras = PersistableBundle().apply {
-                                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                            val manager = getSystemService(ClipboardManager::class.java)
+                            if (manager == null) {
+                                result.success(false)
+                            } else {
+                                val clip = ClipData.newPlainText(label, text)
+                                clip.description.extras = PersistableBundle().apply {
+                                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                                }
+                                manager.setPrimaryClip(clip)
+                                result.success(true)
                             }
-                            manager.setPrimaryClip(clip)
-                            result.success(true)
                         }
                     }
                     else -> result.notImplemented()
@@ -107,14 +113,19 @@ class MainActivity : FlutterActivity() {
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "begin" -> {
+                    val args = call.arguments as? Map<*, *>
+                    if (args == null) {
+                        result.error("bad_args", "expected map arguments", null)
+                        return@setMethodCallHandler
+                    }
                     val notice = TransferJob.Notice(
-                        channel = call.argument<String>("channel") ?: "TotalDrop",
-                        title = call.argument<String>("title") ?: "TotalDrop",
-                        text = call.argument<String>("text") ?: "",
-                        stop = call.argument<String>("stop") ?: "Stop",
+                        channel = args["channel"] as? String ?: "TotalDrop",
+                        title = args["title"] as? String ?: "TotalDrop",
+                        text = args["text"] as? String ?: "",
+                        stop = args["stop"] as? String ?: "Stop",
                     )
-                    val downloadBytes = call.argument<Number>("downloadBytes")?.toLong()?.takeIf { it >= 0 }
-                    val uploadBytes = call.argument<Number>("uploadBytes")?.toLong()?.takeIf { it >= 0 }
+                    val downloadBytes = (args["downloadBytes"] as? Number)?.toLong()?.takeIf { it >= 0 }
+                    val uploadBytes = (args["uploadBytes"] as? Number)?.toLong()?.takeIf { it >= 0 }
                     askForNotifications()
                     result.success(
                         TransferJob.begin(
@@ -126,8 +137,13 @@ class MainActivity : FlutterActivity() {
                     )
                 }
                 "update" -> {
-                    val downloadBytes = call.argument<Number>("downloadBytes")?.toLong()?.takeIf { it >= 0 }
-                    val uploadBytes = call.argument<Number>("uploadBytes")?.toLong()?.takeIf { it >= 0 }
+                    val args = call.arguments as? Map<*, *>
+                    if (args == null) {
+                        result.error("bad_args", "expected map arguments", null)
+                        return@setMethodCallHandler
+                    }
+                    val downloadBytes = (args["downloadBytes"] as? Number)?.toLong()?.takeIf { it >= 0 }
+                    val uploadBytes = (args["uploadBytes"] as? Number)?.toLong()?.takeIf { it >= 0 }
                     result.success(
                         TransferJob.update(
                             downloadBytes = downloadBytes,

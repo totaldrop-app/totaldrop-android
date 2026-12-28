@@ -573,16 +573,24 @@ pub fn parse_route(path: &str) -> Option<StoreRoute> {
 }
 
 fn is_forbidden_note_char(c: char) -> bool {
+    let code = u32::from(c);
     c.is_control()
         || matches!(
             c,
-            '\u{061C}'
+            '\u{00AD}'
+                | '\u{034F}'
+                | '\u{061C}'
+                | '\u{180E}'
                 | '\u{200B}'..='\u{200F}'
                 | '\u{2028}'..='\u{202E}'
-                | '\u{2060}'
-                | '\u{2066}'..='\u{2069}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{206F}'
                 | '\u{FEFF}'
+                | '\u{FFF9}'..='\u{FFFB}'
+                | '\u{E0000}'..='\u{E007F}'
         )
+        || (0xFDD0..=0xFDEF).contains(&code)
+        || (code & 0xFFFE) == 0xFFFE
 }
 
 /// Sanitize a user-supplied abuse note by stripping control and Bidi
@@ -1639,11 +1647,22 @@ mod tests {
             Err(WireError::Limit("store message size"))
         );
 
-        // Control and BiDi characters in error reason are rejected.
+        // Control, BiDi, tag, noncharacter, and invisible format characters in
+        // error reason are rejected.
         for bad in [
             "bad\u{202E}reason",
             "bad\x1b[31mreason",
             "bad\u{200B}reason",
+            "bad\u{E0001}reason",
+            "bad\u{FDD0}reason",
+            "bad\u{FFFE}reason",
+            "bad\u{10FFFF}reason",
+            "bad\u{00AD}reason",
+            "bad\u{034F}reason",
+            "bad\u{180E}reason",
+            "bad\u{2061}reason",
+            "bad\u{206A}reason",
+            "bad\u{FFF9}reason",
         ] {
             let encoded = StoreErrorBody {
                 reason: bad.to_owned(),
@@ -1654,6 +1673,19 @@ mod tests {
                 WireError::Field(1),
                 "{bad:?}"
             );
+        }
+
+        // Valid multilingual UTF-8 reasons remain accepted.
+        for good in [
+            "Ba\u{011F}lant\u{0131} hatas\u{0131}: dosya bulunamad\u{0131}",
+            "\u{062E}\u{0637}\u{0623} \u{0641}\u{064A} \u{0627}\u{0644}\u{0627}\u{062A}\u{0635}\u{0627}\u{0644}",
+            "\u{8FDE}\u{63A5}\u{5931}\u{8D25}\u{FF0C}\u{8BF7}\u{91CD}\u{8BD5}",
+        ] {
+            let encoded = StoreErrorBody {
+                reason: good.to_owned(),
+            }
+            .encode();
+            assert_eq!(StoreErrorBody::decode(&encoded).unwrap().reason, good);
         }
     }
 }

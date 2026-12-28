@@ -77,8 +77,12 @@ object DownloadsStorage {
     ): Array<String> {
         if (paths.isNullOrEmpty() || limit <= 0) return emptyArray()
         val rootPairs: List<Pair<Path, Path>>? = allowedRoots?.mapNotNull { root ->
+            val normRoot = root.normalize()
+            if (Files.isSymbolicLink(root) || Files.isSymbolicLink(normRoot)) {
+                return@mapNotNull null
+            }
             val real = runCatching { root.toRealPath() }.getOrNull() ?: return@mapNotNull null
-            root.normalize() to real
+            normRoot to real
         }
         if (rootPairs != null && rootPairs.isEmpty()) return emptyArray()
 
@@ -90,6 +94,7 @@ object DownloadsStorage {
 
         for (raw in paths) {
             if (out.size >= limit || visited >= maxVisited) break
+            visited += 1
             val p = (raw as? String)?.trim().orEmpty()
             if (p.isEmpty()) continue
             val path = runCatching { Path.of(p) }.getOrNull() ?: continue

@@ -11,6 +11,7 @@ import 'package:totaldrop/l10n/app_localizations.dart';
 import 'package:totaldrop/src/rust/api/l10n.dart' show ShownText;
 import 'package:totaldrop/src/rust/api/transfer.dart';
 import 'package:totaldrop/src/rust/frb_generated.dart';
+import 'package:totaldrop/ui/core/l10n.dart' show shownText;
 import 'package:totaldrop/ui/core/theme.dart';
 import 'package:totaldrop/ui/receive/receive_view.dart';
 import 'package:totaldrop/ui/receive/receive_view_model.dart';
@@ -19,12 +20,17 @@ import 'package:totaldrop/ui/send/send_view_model.dart';
 import 'fakes.dart';
 
 class _Rust implements RustLibApi {
+  int shownTextCalls = 0;
+
   @override
-  ShownText crateApiL10NShownText({required String text}) => ShownText(
-    text: text.length > 16384 ? text.substring(0, 16384) : text,
-    short: text.length > 16384,
-    hidden: text.contains('\u202E'),
-  );
+  ShownText crateApiL10NShownText({required String text}) {
+    shownTextCalls += 1;
+    return ShownText(
+      text: text.length > 16384 ? text.substring(0, 16384) : text,
+      short: text.length > 16384,
+      hidden: text.contains('\u202E'),
+    );
+  }
 
   @override
   String? crateApiL10NSingleWebUrl({required String text}) => switch (text) {
@@ -73,8 +79,10 @@ TransferEvent finished({int ok = 1, int failed = 0, String? text}) =>
       error: null,
     );
 
+final _rust = _Rust();
+
 void main() {
-  setUpAll(() => RustLib.initMock(api: _Rust()));
+  setUpAll(() => RustLib.initMock(api: _rust));
 
   group('send', () {
     late FakeRepository repo;
@@ -195,6 +203,19 @@ void main() {
       vm.reset();
       expect(vm.text, isEmpty);
       expect(vm.textMode, isFalse);
+    });
+
+    test('clearing the text box drops the shown-text cache', () {
+      final vm = model()..setTextMode(true);
+      const secret = 'cache-check-secret';
+      final before = _rust.shownTextCalls;
+      shownText(secret);
+      shownText(secret);
+      expect(_rust.shownTextCalls, before + 1);
+      vm.setText(secret);
+      vm.setText('');
+      shownText(secret);
+      expect(_rust.shownTextCalls, before + 2);
     });
   });
 
