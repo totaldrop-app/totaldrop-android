@@ -369,6 +369,7 @@ class TransferJobTest {
         val gen = TransferJob.prepare(notice)
         var cancelled = 0
         TransferJob.onStop = {
+            TransferJob.onStop = {}
             TransferJob.stoppedByPerson(
                 dismiss = { TransferJob.clearActive() },
                 schedule = { _, _ -> { cancelled += 1 } },
