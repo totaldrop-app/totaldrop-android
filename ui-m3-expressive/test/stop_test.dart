@@ -130,5 +130,26 @@ void main() {
       await pumpEventQueue();
       expect(repo.declined, [offer]);
     });
+
+    test('stale event after reset does not mutate receive state', () async {
+      final oldEvents = StreamController<TransferEvent>();
+      final repo = FakeRepository();
+      final vm = ReceiveViewModel(repository: repo);
+      vm.setInput('7-harbor-rocket');
+      unawaited(vm.connect());
+      repo.connected.complete(FakeOffer());
+      await pumpEventQueue();
+      // Swap events stream on FakeRepository so oldEvents stays open.
+      final origEvents = repo.events;
+      repo.events = oldEvents;
+      await vm.accept();
+      repo.events = origEvents;
+      vm.reset();
+      oldEvents.add(event(EventKind.progress));
+      await pumpEventQueue();
+      expect(vm.stage, ReceiveStage.entering);
+      expect(vm.done, 0);
+      await oldEvents.close();
+    });
   });
 }

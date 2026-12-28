@@ -807,16 +807,25 @@ class _TextDone extends StatelessWidget {
         ? '${parsed.host.contains(':') ? '[${parsed.host}]' : parsed.host}'
               '${parsed.hasPort ? ':${parsed.port}' : ''}'
         : null;
+    final (titleL10n, titleDir) = safeL10nWithDirection(
+      context,
+      'openLinkTitle',
+    );
+    final (bodyL10n, bodyDir) = safeL10nWithDirection(context, 'openLinkBody');
+    final (confirmL10n, confirmDir) = safeL10nWithDirection(
+      context,
+      'openLinkConfirm',
+    );
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         scrollable: true,
-        title: Text(l.openLinkTitle),
+        title: SafeText(titleL10n.openLinkTitle, textDirection: titleDir),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(l.openLinkBody),
+            SafeText(bodyL10n.openLinkBody, textDirection: bodyDir),
             Gap.m,
             DecoratedBox(
               decoration: BoxDecoration(
@@ -863,12 +872,15 @@ class _TextDone extends StatelessWidget {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: Text(l.openLinkConfirm),
+            child: SafeText(
+              confirmL10n.openLinkConfirm,
+              textDirection: confirmDir,
+            ),
           ),
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !context.mounted) return;
     bool? opened;
     try {
       opened = await _openUrlChannel.invokeMethod<bool>('open', url);
@@ -925,7 +937,22 @@ class _TextDone extends StatelessWidget {
         ),
       ),
       if (shown.short) ...[Gap.s, Text(l.receiveTextShortened, style: note)],
-      if (shown.hidden) ...[Gap.s, Text(l.receiveTextHidden, style: note)],
+      if (shown.hidden) ...[
+        Gap.s,
+        Builder(
+          builder: (context) {
+            final (hiddenL10n, hiddenDir) = safeL10nWithDirection(
+              context,
+              'receiveTextHidden',
+            );
+            return SafeText(
+              hiddenL10n.receiveTextHidden,
+              textDirection: hiddenDir,
+              style: note,
+            );
+          },
+        ),
+      ],
     ];
 
     final actions = <Widget>[
@@ -940,7 +967,7 @@ class _TextDone extends StatelessWidget {
       OutlinedButton.icon(
         onPressed: () async {
           try {
-            await Clipboard.setData(ClipboardData(text: text));
+            await copySensitiveText(text, label: 'TotalDrop');
           } catch (_) {
             return;
           }

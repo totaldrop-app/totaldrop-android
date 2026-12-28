@@ -15,6 +15,8 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.os.PersistableBundle
 
 /**
@@ -33,6 +35,10 @@ object TransferJob {
     private const val NOTIFICATION_ID = 194
     private const val CHANNEL_ID = "transfers"
     const val ACTION_STOP = "app.totaldrop.totaldrop.STOP_TRANSFER"
+
+    /** Matches Rust's 5 s `TEARDOWN_GRACE` plus a 1 s margin so a stalled
+     * Dart/Rust teardown cannot leave the UIDT job or notification up forever. */
+    internal const val STOP_FALLBACK_DELAY_MS = 6_000L
 
     /** What the notification says, in the person's language (from Dart). */
     data class Notice(
@@ -65,11 +71,14 @@ object TransferJob {
     }
 
     private val UNKNOWN_BYTES: Long = JobInfo.NETWORK_BYTES_UNKNOWN.toLong()
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     private var notice: Notice? = null
     private var running: RunningJob? = null
     private var pendingDownloadBytes: Long = UNKNOWN_BYTES
     private var pendingUploadBytes: Long = UNKNOWN_BYTES
+    private var cancelFallback: (() -> Unit)? = null
+    private var pendingFallbackGeneration: Long? = null
 
     /** Which transfer a job belongs to. The system hands each callback its
      * own JobParameters, so they cannot be compared by identity. */
@@ -77,6 +86,12 @@ object TransferJob {
 
     /** Called when the person or the system stops the transfer. */
     var onStop: (() -> Unit)? = null
+
+    private fun cancelPendingFallback() {
+        cancelFallback?.invoke()
+        cancelFallback = null
+        pendingFallbackGeneration = null
+    }
 
     /** Maps a byte count to a `JobInfo` network byte estimate. */
     internal fun networkBytes(value: Long?): Long =
@@ -128,6 +143,7 @@ object TransferJob {
     /** Make [notice]'s transfer the one under way, and return its
      * generation. */
     internal fun prepare(notice: Notice): Long {
+        cancelPendingFallback()
         // A job still running from the transfer before ends quietly:
         // replacing it would stop it, and that reads as a stop of this one.
         running?.finish()
@@ -145,6 +161,7 @@ object TransferJob {
 
     /** Clears the active transfer state and returns the running job, if any. */
     internal fun clearActive(): RunningJob? {
+        cancelPendingFallback()
         notice = null
         generation += 1
         pendingDownloadBytes = UNKNOWN_BYTES
@@ -206,7 +223,13 @@ object TransferJob {
 
     /** The system stopped a job of [generation] for [stopReason] (one of
      * `JobParameters.STOP_REASON_*`). Returns whether the system should
-     * run the job again. */
+     * run the job again.
+     *
+     * For non-connectivity stops, Android ends the job immediately when
+     * `onStopJob` returns `false`; returning `true` would ask the system to
+     * reschedule a stopped transfer, violating the `JobService` contract. We
+     * therefore dispatch [onStop] first and still return `false` while
+     * clearing state only if no newer transfer was started re-entrantly. */
     internal fun stoppedBySystem(generation: Long, stopReason: Int): Boolean {
         // Only the job of the transfer under way; not one that was replaced
         // or ended.
@@ -219,35 +242,78 @@ object TransferJob {
             // job runs again once there is a network (#260).
             return true
         }
-        notice = null
-        pendingDownloadBytes = UNKNOWN_BYTES
-        pendingUploadBytes = UNKNOWN_BYTES
-        this.generation += 1
-        onStop?.invoke()
+        cancelPendingFallback()
+        val stop = onStop
+        try {
+            stop?.invoke()
+        } catch (_: RuntimeException) {
+            // Finish clearing state even if the Flutter channel threw.
+        }
+        if (this.generation == generation) {
+            notice = null
+            pendingDownloadBytes = UNKNOWN_BYTES
+            pendingUploadBytes = UNKNOWN_BYTES
+            this.generation += 1
+        }
         return false
     }
 
     internal fun stoppedByPerson(context: Context) {
-        stoppedByPerson { end(context) }
+        val app = context.applicationContext
+        stoppedByPerson(
+            dismiss = { end(app) },
+            schedule = { delayMs, action ->
+                val runnable = Runnable(action)
+                mainHandler.postDelayed(runnable, delayMs)
+                val cancel: () -> Unit = { mainHandler.removeCallbacks(runnable) }
+                cancel
+            },
+        )
     }
 
     /**
-     * Dismisses the job and its notification at once via [dismiss], then
-     * notifies [onStop] so the notification never lingers while a stalled
-     * socket closes (#593).
+     * Notifies [onStop] before dismissing the job so the UIDT network
+     * exemption and notification stay alive during Dart/Rust teardown, while
+     * arming a bounded [STOP_FALLBACK_DELAY_MS] fallback timer guarded by
+     * generation so a stalled or detached engine can neither leave the notice
+     * up forever nor dismiss a newer transfer.
      *
-     * Kotlin cannot cancel the Rust `Stopper` directly: that handle lives in
-     * the Dart isolate and is triggered through [onStop] (wired to the
-     * `MethodChannel` in `MainActivity`). Dismissing first immediately drops
-     * Android's UIDT background network exemption and removes the notification
-     * even if the Flutter engine is no longer attached (`MainActivity` detaches
-     * [onStop] in `cleanUpFlutterEngine`, calls [end] in `onDestroy` only when
-     * `isFinishing` is true, and everything here runs on the main thread).
+     * When [onStop] is detached (or throws synchronously), [dismiss] runs
+     * immediately.
      */
-    internal fun stoppedByPerson(dismiss: () -> Unit) {
+    internal fun stoppedByPerson(
+        dismiss: () -> Unit,
+        schedule: (delayMs: Long, action: () -> Unit) -> (() -> Unit),
+    ) {
         val stop = onStop
-        dismiss()
-        stop?.invoke()
+        val activeGen = generation
+        if (stop == null || notice == null) {
+            dismiss()
+            return
+        }
+        // Schedule before invoking onStop so a synchronous end() or prepare()
+        // cancels the fallback cleanly rather than racing timer setup.
+        if (pendingFallbackGeneration != activeGen) {
+            cancelPendingFallback()
+            pendingFallbackGeneration = activeGen
+            cancelFallback = schedule(STOP_FALLBACK_DELAY_MS) {
+                if (pendingFallbackGeneration == activeGen) {
+                    cancelFallback = null
+                    pendingFallbackGeneration = null
+                }
+                if (accepts(activeGen)) {
+                    dismiss()
+                }
+            }
+        }
+        try {
+            stop.invoke()
+        } catch (_: RuntimeException) {
+            cancelPendingFallback()
+            if (accepts(activeGen)) {
+                dismiss()
+            }
+        }
     }
 
     private fun build(context: Context, n: Notice): Notification {
@@ -276,6 +342,7 @@ object TransferJob {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_PROGRESS)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
             .addAction(Notification.Action.Builder(null, n.stop, stop).build())
             .build()
     }

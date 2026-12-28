@@ -14,6 +14,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
@@ -54,6 +55,9 @@ class QrScanActivity : Activity(), LifecycleOwner {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        window.setHideOverlayWindows(true)
+        setRecentsScreenshotEnabled(false)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
         permissionInFlight = savedInstanceState?.getBoolean(KEY_PERMISSION_IN_FLIGHT) ?: false
 

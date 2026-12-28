@@ -15,7 +15,7 @@ pub mod link;
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 /// Size of one plaintext chunk, fixed at 1 MiB in protocol version 0.
 pub const CHUNK_SIZE: usize = 1 << 20;
@@ -189,8 +189,9 @@ impl EntryCipher {
         let mut prefix = [0u8; 7];
         prefix.copy_from_slice(prefix_full.get(..7).unwrap_or(&[0u8; 7]));
         prefix_full.zeroize();
-        let cipher = ChaCha20Poly1305::new(&Key::from(key));
+        let k = Zeroizing::new(Key::from(key));
         key.zeroize();
+        let cipher = ChaCha20Poly1305::new(&k);
 
         Self {
             cipher,

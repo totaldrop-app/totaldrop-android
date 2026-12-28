@@ -93,35 +93,110 @@ class TransferJobTest {
         assertEquals(5_368_709_120L, TransferJob.networkBytes(5_368_709_120L))
     }
 
-    /** Tapping Stop on the notification dismisses the job immediately and
-     * still notifies Dart so a stalled socket cannot leave the notice up (#593).
-     *
-     * This host-JVM test verifies the dismiss-before-stop ordering via the
-     * lambda overload; `end(context)`'s `JobScheduler` and `NotificationManager`
-     * calls belong to the Android framework and are not executed here. */
+    /** Tapping Stop notifies Dart before dismissing so the UIDT job and
+     * notification survive bounded teardown, while arming a fallback timer
+     * that dismisses if Dart never calls `end()`. */
     @Test
-    fun stoppedByPersonDismissesImmediatelyThenNotifiesDart() {
+    fun stoppedByPersonNotifiesBeforeDismissWithBoundedFallback() {
         val generation = TransferJob.prepare(notice)
         val events = mutableListOf<String>()
+        var scheduledDelay: Long? = null
+        var scheduledAction: (() -> Unit)? = null
+        var cancelled = 0
         TransferJob.onStop = { events += "stop" }
 
-        TransferJob.stoppedByPerson {
-            TransferJob.clearActive()
-            events += "dismiss"
-        }
+        TransferJob.stoppedByPerson(
+            dismiss = {
+                TransferJob.clearActive()
+                events += "dismiss"
+            },
+            schedule = { delayMs, action ->
+                scheduledDelay = delayMs
+                scheduledAction = action
+                { cancelled += 1 }
+            },
+        )
 
-        assertEquals(listOf("dismiss", "stop"), events)
+        // Stop fires first while the job stays active.
+        assertEquals(listOf("stop"), events)
+        assertTrue(TransferJob.accepts(generation))
+        assertEquals(TransferJob.STOP_FALLBACK_DELAY_MS, scheduledDelay)
+
+        // If Dart never calls end(), the fallback dismisses the active job.
+        scheduledAction!!.invoke()
+        assertEquals(listOf("stop", "dismiss"), events)
         assertFalse(TransferJob.accepts(generation))
 
-        // Without an attached engine, dismissing still clears the active job.
+        // If Dart calls end() / clearActive() first, the fallback is cancelled
+        // and a stale callback cannot dismiss a newer transfer.
+        val second = TransferJob.prepare(notice)
+        events.clear()
+        cancelled = 0
+        TransferJob.stoppedByPerson(
+            dismiss = {
+                TransferJob.clearActive()
+                events += "dismiss-2"
+            },
+            schedule = { _, action ->
+                scheduledAction = action
+                { cancelled += 1 }
+            },
+        )
+        assertEquals(listOf("stop"), events)
+        TransferJob.clearActive()
+        assertEquals(1, cancelled)
+        val third = TransferJob.prepare(notice)
+        scheduledAction!!.invoke()
+        assertTrue(TransferJob.accepts(third))
+        assertFalse(TransferJob.accepts(second))
+        assertEquals(listOf("stop"), events)
+
+        // Without an attached engine, dismissing happens immediately.
         val orphan = TransferJob.prepare(notice)
+        events.clear()
         TransferJob.onStop = null
-        TransferJob.stoppedByPerson {
-            TransferJob.clearActive()
-            events += "dismiss-orphan"
-        }
-        assertEquals(listOf("dismiss", "stop", "dismiss-orphan"), events)
+        TransferJob.stoppedByPerson(
+            dismiss = {
+                TransferJob.clearActive()
+                events += "dismiss-orphan"
+            },
+            schedule = { _, _ -> { cancelled += 1 } },
+        )
+        assertEquals(listOf("dismiss-orphan"), events)
         assertFalse(TransferJob.accepts(orphan))
+
+        // If onStop throws synchronously, fallback is cancelled and dismiss runs.
+        val broken = TransferJob.prepare(notice)
+        events.clear()
+        cancelled = 0
+        TransferJob.onStop = { throw IllegalStateException("channel detached") }
+        TransferJob.stoppedByPerson(
+            dismiss = {
+                TransferJob.clearActive()
+                events += "dismiss-throw"
+            },
+            schedule = { _, _ -> { cancelled += 1 } },
+        )
+        assertEquals(1, cancelled)
+        assertEquals(listOf("dismiss-throw"), events)
+        assertFalse(TransferJob.accepts(broken))
+    }
+
+    /** Non-connectivity system stops invoke onStop before clearing state and
+     * still return false per the JobService.onStopJob contract. */
+    @Test
+    fun stoppedBySystemNotifiesBeforeClearingState() {
+        val generation = TransferJob.prepare(notice)
+        var acceptedDuringStop = false
+        TransferJob.onStop = {
+            acceptedDuringStop = TransferJob.accepts(generation)
+        }
+
+        val again = TransferJob.stoppedBySystem(generation, JobParameters.STOP_REASON_TIMEOUT)
+
+        assertTrue(acceptedDuringStop)
+        assertFalse(again)
+        assertFalse(TransferJob.accepts(generation))
     }
 
     private class FakeRunningJob : TransferJob.RunningJob {

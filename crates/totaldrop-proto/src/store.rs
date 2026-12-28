@@ -1075,6 +1075,9 @@ impl StoreErrorBody {
         if reason.len() > MAX_STORE_ERROR_BYTES {
             return Err(WireError::Limit("error reason"));
         }
+        if reason.chars().any(is_forbidden_note_char) {
+            return Err(WireError::Field(1));
+        }
         Ok(Self {
             reason: reason.into_owned(),
         })
@@ -1635,5 +1638,22 @@ mod tests {
             StoreErrorBody::decode(&huge),
             Err(WireError::Limit("store message size"))
         );
+
+        // Control and BiDi characters in error reason are rejected.
+        for bad in [
+            "bad\u{202E}reason",
+            "bad\x1b[31mreason",
+            "bad\u{200B}reason",
+        ] {
+            let encoded = StoreErrorBody {
+                reason: bad.to_owned(),
+            }
+            .encode();
+            assert_eq!(
+                StoreErrorBody::decode(&encoded).unwrap_err(),
+                WireError::Field(1),
+                "{bad:?}"
+            );
+        }
     }
 }

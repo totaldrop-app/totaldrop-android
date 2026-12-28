@@ -7,7 +7,6 @@ import 'dart:ui' show lerpDouble;
 import 'package:flutter/foundation.dart' show clampDouble, visibleForTesting;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart';
-import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../l10n/app_localizations.dart';
@@ -754,13 +753,22 @@ class _TextPickingState extends State<_TextPicking> {
       ],
       if (hidden) ...[
         Gap.s,
-        Announced(
-          Text(
-            l.sendTextHidden,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
+        Builder(
+          builder: (context) {
+            final (hiddenL10n, hiddenDir) = safeL10nWithDirection(
+              context,
+              'sendTextHidden',
+            );
+            return Announced(
+              SafeText(
+                hiddenL10n.sendTextHidden,
+                textDirection: hiddenDir,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            );
+          },
         ),
       ],
     ];
@@ -915,7 +923,7 @@ class _Waiting extends StatelessWidget {
     final code = vm.code ?? '';
     Future<void> copy() async {
       try {
-        await Clipboard.setData(ClipboardData(text: code));
+        await copySensitiveText(code, label: 'TotalDrop');
       } catch (_) {
         return;
       }

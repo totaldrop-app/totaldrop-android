@@ -29,5 +29,17 @@ class ManifestConfigTest {
             "true",
             application!!.getAttributeNS(androidNs, "enableOnBackInvokedCallback"),
         )
+        assertEquals(
+            "false",
+            application.getAttributeNS(androidNs, "usesCleartextTraffic"),
+        )
+        val perms = doc.getElementsByTagName("uses-permission")
+        val names = (0 until perms.length).map { idx ->
+            (perms.item(idx) as Element).getAttributeNS(androidNs, "name")
+        }
+        org.junit.Assert.assertTrue(
+            "HIDE_OVERLAY_WINDOWS missing from AndroidManifest.xml",
+            names.contains("android.permission.HIDE_OVERLAY_WINDOWS"),
+        )
     }
 }

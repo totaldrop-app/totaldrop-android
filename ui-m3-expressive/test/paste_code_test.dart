@@ -125,4 +125,9 @@ void main() {
       }
     }
   });
+
+  test('oversized clipboard paste returns empty instead of truncating', () {
+    expect(codeFromPaste('a' * (maxPasteCodeBytes + 1)), isEmpty);
+    expect(codeFromPaste('é' * (maxPasteCodeBytes ~/ 2 + 1)), isEmpty);
+  });
 }

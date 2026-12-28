@@ -9,6 +9,8 @@
     <!-- Scanning the sender's QR code on the Receive screen (#29); asked only
          there, and optional so devices without a camera still install. -->
     <uses-permission android:name="android.permission.CAMERA"/>
+    <!-- Allows activities to hide non-system overlay windows against tapjacking (API 31+). -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-feature android:name="android.hardware.camera.any" android:required="false"/>
     <!-- Predictive Back is on by default on API 36+ (targetSdk 37); keeping
@@ -17,6 +19,7 @@
     <application
         android:label="TotalDrop"
         android:allowBackup="false"
+        android:usesCleartextTraffic="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:localeConfig="@xml/locales_config"
         android:enableOnBackInvokedCallback="true"

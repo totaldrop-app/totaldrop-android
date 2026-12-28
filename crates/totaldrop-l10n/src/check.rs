@@ -40,7 +40,11 @@ fn forbidden(c: char) -> bool {
 
 /// Whether text contains a link: a scheme with a host, `www.`, or `word.tld`.
 fn has_link(text: &str) -> bool {
-    let lower = text.to_lowercase();
+    let stripped: String = text
+        .chars()
+        .filter(|c| !matches!(c, '\u{200C}' | '\u{200D}' | '\u{200E}' | '\u{200F}'))
+        .collect();
+    let lower = stripped.to_lowercase();
     // A scheme followed by a host is a link; naming a scheme ("must start
     // with wss://") is not.
     let scheme_host = lower.match_indices("://").any(|(i, _)| {
@@ -98,6 +102,13 @@ pub fn run() -> Report {
     let status = status();
     let mut report = Report::default();
     report.errors.extend(catalog().broken.iter().cloned());
+    if let Some(err) = &status.error {
+        report.errors.push(format!("status.json: {err}"));
+    } else if status.critical.is_empty() {
+        report
+            .errors
+            .push("status.json: `critical` list is empty".to_owned());
+    }
     for file in all {
         check_file(file, all, &mut report);
     }
@@ -155,6 +166,11 @@ fn check_file(file: &File, all: &[File], report: &mut Report) {
             }
         };
         let raw = file.raw.get(key).map(String::as_str).unwrap_or_default();
+        if raw.trim().is_empty() {
+            report
+                .errors
+                .push(format!("{}: is empty or blank", at(key)));
+        }
         if let Some(c) = raw.chars().find(|c| forbidden(*c)) {
             report.errors.push(format!(
                 "{}: invisible or control character U+{:04X}",
@@ -171,7 +187,7 @@ fn check_file(file: &File, all: &[File], report: &mut Report) {
         if key == "cliYes" {
             check_yes(raw, &at(key), report);
         }
-        if key == "cliPromptSave" {
+        if key == "cliPromptSave" || key == "cliPromptShow" {
             check_prompt(raw, &at(key), report);
         }
         if file.locale == TEMPLATE {
@@ -359,48 +375,50 @@ fn check_answers(all: &[File], no_words: &HashMap<String, Vec<String>>, report: 
             .filter_map(|t| no_words.get(&t).map(|w| (t, w)))
             .flat_map(|(t, words)| words.iter().map(move |w| (fold_answer(w), t.clone())))
             .collect();
-        let prompts = layers(all, tag, "cliPromptSave");
         let yeses = layers(all, tag, "cliYes");
-        for (yes_file, yes) in &yeses {
-            let at = format!("{}/{} `cliYes`", yes_file.domain, yes_file.locale);
-            for word in yes.split('|') {
-                let w = fold_answer(word);
-                // check_yes reports these already.
-                if w.is_empty() || NO_WORDS.contains(&w.as_str()) {
-                    continue;
-                }
-                if let Some((_, t)) = language_no.iter().find(|(no, _)| *no == w) {
-                    means_no
-                        .entry((at.clone(), word.to_owned()))
-                        .or_insert_with(|| {
-                            format!(
-                                "{at}: `{word}` means no in {t} (`noWords` in l10n/status.json)"
-                            )
-                        });
-                }
-                for (prompt_file, prompt) in &prompts {
-                    let Some((_, no)) = prompt_answers(prompt) else {
+        for prompt_key in ["cliPromptSave", "cliPromptShow"] {
+            let prompts = layers(all, tag, prompt_key);
+            for (yes_file, yes) in &yeses {
+                let at = format!("{}/{} `cliYes`", yes_file.domain, yes_file.locale);
+                for word in yes.split('|') {
+                    let w = fold_answer(word);
+                    // check_yes reports these already.
+                    if w.is_empty() || NO_WORDS.contains(&w.as_str()) {
                         continue;
-                    };
-                    if w == fold_answer(no) {
-                        errors.insert(format!(
-                            "{at}: `{word}` is the answer for no in {}/{} `cliPromptSave`",
-                            prompt_file.domain, prompt_file.locale
-                        ));
+                    }
+                    if let Some((_, t)) = language_no.iter().find(|(no, _)| *no == w) {
+                        means_no
+                            .entry((at.clone(), word.to_owned()))
+                            .or_insert_with(|| {
+                                format!(
+                                    "{at}: `{word}` means no in {t} (`noWords` in l10n/status.json)"
+                                )
+                            });
+                    }
+                    for (prompt_file, prompt) in &prompts {
+                        let Some((_, no)) = prompt_answers(prompt) else {
+                            continue;
+                        };
+                        if w == fold_answer(no) {
+                            errors.insert(format!(
+                                "{at}: `{word}` is the answer for no in {}/{} `{prompt_key}`",
+                                prompt_file.domain, prompt_file.locale
+                            ));
+                        }
                     }
                 }
             }
-        }
-        if let (Some((yes_file, yes)), Some((prompt_file, prompt))) =
-            (yeses.first(), prompts.first())
-            && let Some((offered, _)) = prompt_answers(prompt)
-            && !fold_answer(offered).is_empty()
-            && !is_yes(offered, yes)
-        {
-            errors.insert(format!(
-                "{}/{} `cliPromptSave`: offers `{offered}` for yes, which {}/{} `cliYes` does not accept",
-                prompt_file.domain, prompt_file.locale, yes_file.domain, yes_file.locale
-            ));
+            if let (Some((yes_file, yes)), Some((prompt_file, prompt))) =
+                (yeses.first(), prompts.first())
+                && let Some((offered, _)) = prompt_answers(prompt)
+                && !fold_answer(offered).is_empty()
+                && !is_yes(offered, yes)
+            {
+                errors.insert(format!(
+                    "{}/{} `{prompt_key}`: offers `{offered}` for yes, which {}/{} `cliYes` does not accept",
+                    prompt_file.domain, prompt_file.locale, yes_file.domain, yes_file.locale
+                ));
+            }
         }
     }
     errors.extend(means_no.into_values());
@@ -783,5 +801,75 @@ mod tests {
                 "cli/pt-BR `cliPromptSave`: offers `x` for yes, which cli/pt `cliYes` does not accept"
             ]
         );
+    }
+
+    #[test]
+    fn has_link_strips_allowed_invisible_marks() {
+        assert!(has_link("evil\u{200C}.com"));
+        assert!(has_link("w\u{200E}ww.evil"));
+        assert!(has_link("https\u{200F}://evil.example"));
+    }
+
+    #[test]
+    fn check_file_rejects_blank_value_and_bad_cli_prompt_show() {
+        let tmpl = File {
+            domain: "cli",
+            locale: "en".to_owned(),
+            messages: [
+                ("cliYes".to_owned(), Message::parse("y|yes")),
+                (
+                    "cliPromptShow".to_owned(),
+                    Message::parse("Show it? [y/N] "),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+            raw: [
+                ("cliYes".to_owned(), "y|yes".to_owned()),
+                ("cliPromptShow".to_owned(), "Show it? [y/N] ".to_owned()),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        let bad = File {
+            domain: "cli",
+            locale: "tr".to_owned(),
+            messages: [
+                ("cliYes".to_owned(), Message::parse("   ")),
+                ("cliPromptShow".to_owned(), Message::parse("Show?")),
+            ]
+            .into_iter()
+            .collect(),
+            raw: [
+                ("cliYes".to_owned(), "   ".to_owned()),
+                ("cliPromptShow".to_owned(), "Show?".to_owned()),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        let mut report = Report::default();
+        check_file(&bad, &[tmpl, bad_clone()], &mut report);
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.contains("is empty or blank")),
+            "{:?}",
+            report.errors
+        );
+        assert!(
+            report.errors.iter().any(|e| e.contains("`cliPromptShow`")),
+            "{:?}",
+            report.errors
+        );
+    }
+
+    fn bad_clone() -> File {
+        File {
+            domain: "cli",
+            locale: "tr".to_owned(),
+            messages: HashMap::new(),
+            raw: HashMap::new(),
+        }
     }
 }

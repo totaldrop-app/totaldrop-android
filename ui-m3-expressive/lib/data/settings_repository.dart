@@ -50,6 +50,13 @@ class SettingsRepository extends ChangeNotifier {
 
   Future<void> setServer(String url) async {
     final v = url.trim();
+    if (!isValidServer(v)) {
+      throw ArgumentError.value(
+        url,
+        'url',
+        'Server URL must use wss:// with no userinfo',
+      );
+    }
     if (v == defaultServer) {
       await _prefs.remove(_serverKey);
     } else {

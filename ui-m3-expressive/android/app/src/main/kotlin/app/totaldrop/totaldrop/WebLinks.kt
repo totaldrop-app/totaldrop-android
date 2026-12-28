@@ -22,7 +22,12 @@ object WebLinks {
         raw != null &&
             raw.length in 1..2048 &&
             (raw.startsWith("https://") || raw.startsWith("http://")) &&
-            raw.none { it.isWhitespace() || it.isISOControl() || it == '\\' }
+            raw.none {
+                it.code <= 0x20 ||
+                    it.code >= 0x7F ||
+                    it == '\\' ||
+                    it == '@'
+            }
 
     /** Empty-host scheme URI for [Intent.setSelector] so [Intent.ACTION_VIEW]
      * resolves to web browsers rather than domain-specific App Links (#53). */

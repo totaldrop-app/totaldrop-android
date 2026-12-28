@@ -53,13 +53,29 @@ impl core::fmt::Display for Error {
                 "the code did not match: it was mistyped, or someone tried to intercept the transfer",
             ),
             Error::PeerLeft => f.write_str("the other side left"),
-            Error::Rendezvous(m) => write!(f, "rendezvous server: {m}"),
+            Error::Rendezvous(m) => write!(
+                f,
+                "rendezvous server: {}",
+                crate::relay_directory::sanitize_for_display(m)
+            ),
             Error::RendezvousTimeout => f.write_str("rendezvous server: timed out"),
-            Error::Connect(m) => write!(f, "could not connect to the other device: {m}"),
+            Error::Connect(m) => write!(
+                f,
+                "could not connect to the other device: {}",
+                crate::relay_directory::sanitize_for_display(m)
+            ),
             Error::Protocol(m) => write!(f, "protocol error: {m}"),
-            Error::InvalidOffer(m) => write!(f, "invalid offer: {m}"),
+            Error::InvalidOffer(m) => write!(
+                f,
+                "invalid offer: {}",
+                crate::relay_directory::sanitize_for_display(m)
+            ),
             Error::Rejected(r) => write!(f, "the receiver declined ({r:?})"),
-            Error::Cancelled(m) => write!(f, "cancelled by the other side: {m}"),
+            Error::Cancelled(m) => write!(
+                f,
+                "cancelled by the other side: {}",
+                crate::relay_directory::sanitize_for_display(m)
+            ),
             Error::Stopped => f.write_str("stopped on this device"),
             Error::Io(e) => write!(f, "{e}"),
             Error::Code(e) => write!(f, "{e}"),
@@ -302,7 +318,9 @@ fn closed_by_peer(e: &quinn::ConnectionError) -> Option<Error> {
 
 impl From<quinn::ConnectionError> for Error {
     fn from(e: quinn::ConnectionError) -> Self {
-        closed_by_peer(&e).unwrap_or_else(|| Error::Connect(e.to_string()))
+        closed_by_peer(&e).unwrap_or_else(|| {
+            Error::Connect(crate::relay_directory::sanitize_for_display(&e.to_string()))
+        })
     }
 }
 
@@ -310,7 +328,7 @@ impl From<quinn::WriteError> for Error {
     fn from(e: quinn::WriteError) -> Self {
         match e {
             quinn::WriteError::ConnectionLost(c) => c.into(),
-            e => Error::Connect(e.to_string()),
+            e => Error::Connect(crate::relay_directory::sanitize_for_display(&e.to_string())),
         }
     }
 }
@@ -343,7 +361,7 @@ impl From<quinn::ReadError> for Error {
             quinn::ReadError::Reset(code) if code == STREAM_FAILED => {
                 Error::Cancelled("the sender could not send a file".into())
             }
-            e => Error::Connect(e.to_string()),
+            e => Error::Connect(crate::relay_directory::sanitize_for_display(&e.to_string())),
         }
     }
 }
@@ -478,5 +496,29 @@ mod tests {
         };
         assert_eq!(limit_err.cause(), Cause::Relay);
         assert!(limit_err.to_string().contains("hosted relay limit"));
+    }
+
+    #[test]
+    fn display_and_quinn_errors_escape_control_and_bidi_chars() {
+        let msg = "bad\x1b[31m\u{202E}reason";
+        for err in [
+            Error::Rendezvous(msg.into()),
+            Error::Connect(msg.into()),
+            Error::InvalidOffer(msg.into()),
+            Error::Cancelled(msg.into()),
+        ] {
+            let rendered = err.to_string();
+            assert!(!rendered.contains('\x1b'), "{rendered}");
+            assert!(!rendered.contains('\u{202E}'), "{rendered}");
+            assert!(rendered.contains("<U+001B>"), "{rendered}");
+            assert!(rendered.contains("<U+202E>"), "{rendered}");
+        }
+        let closed = quinn::ConnectionError::ApplicationClosed(quinn::ApplicationClose {
+            error_code: quinn::VarInt::from_u32(1),
+            reason: "nope\u{202E}\x07".as_bytes().into(),
+        });
+        let err = Error::from(closed);
+        assert!(err.to_string().contains("<U+202E>"));
+        assert!(err.to_string().contains("<U+0007>"));
     }
 }

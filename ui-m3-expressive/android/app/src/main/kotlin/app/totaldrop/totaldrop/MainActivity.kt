@@ -5,12 +5,16 @@ package app.totaldrop.totaldrop
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.view.DragEvent
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -70,6 +74,29 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "open" -> result.success(WebLinks.open(this, call.arguments as? String))
+                    else -> result.notImplemented()
+                }
+            }
+        // Copies transfer codes and received text marked EXTRA_IS_SENSITIVE
+        // so Android clipboard overlays hide them.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CLIPBOARD_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "setSensitive" -> {
+                        val text = call.argument<String>("text")
+                        val manager = getSystemService(ClipboardManager::class.java)
+                        if (text == null || manager == null) {
+                            result.success(false)
+                        } else {
+                            val label = call.argument<String>("label") ?: ""
+                            val clip = ClipData.newPlainText(label, text)
+                            clip.description.extras = PersistableBundle().apply {
+                                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                            }
+                            manager.setPrimaryClip(clip)
+                            result.success(true)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -136,6 +163,10 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Hide non-system overlays against tapjacking and exclude secrets from
+        // Recents thumbnails (minSdk = 35).
+        window.setHideOverlayWindows(true)
+        setRecentsScreenshotEnabled(false)
         // Multi-window Drag & Drop (#632): cross-app drops route through the
         // same ShareCopier / SharedFiles trust boundary as Share intents.
         installDragDrop()
@@ -368,6 +399,7 @@ class MainActivity : FlutterActivity() {
         const val QR_SCAN_CHANNEL = "app.totaldrop/qr_scan"
         const val NETWORK_CHANNEL = "app.totaldrop/network"
         const val OPEN_URL_CHANNEL = "app.totaldrop/open_url"
+        const val CLIPBOARD_CHANNEL = "app.totaldrop/clipboard"
         // The launcher shortcuts (res/xml/shortcuts.xml).
         const val ACTION_SHORTCUT_SEND = Launches.ACTION_SHORTCUT_SEND
         const val ACTION_SHORTCUT_RECEIVE = Launches.ACTION_SHORTCUT_RECEIVE

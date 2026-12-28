@@ -24,8 +24,8 @@ fn cipher(key: &[u8; 32]) -> ChaCha20Poly1305 {
 /// mailbox", ISK)`.
 ///
 /// The 96-bit nonce is a direction byte (`0x00` sender to receiver, `0x01`
-/// receiver to sender) followed by an 88-bit big-endian counter, so the two
-/// directions can never collide. The phase name is authenticated as
+/// receiver to sender) followed by three zero bytes and a 64-bit big-endian
+/// counter, so the two directions can never collide. The phase name is authenticated as
 /// associated data, so a message cannot be replayed under another phase.
 /// The rendezvous server delivers messages in order, so the receiving counter
 /// must match exactly; a dropped, repeated or reordered message fails.
