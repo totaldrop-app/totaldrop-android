@@ -18,16 +18,14 @@ import android.net.Uri
 object WebLinks {
     /** Defense-in-depth check on the Kotlin side before [Uri.parse]; the
      * Rust core (`totaldrop_proto::single_web_url`) validates first (#53). */
-    internal fun isSafeWebUrlString(raw: String?): Boolean =
-        raw != null &&
-            raw.length in 1..2048 &&
-            (raw.startsWith("https://") || raw.startsWith("http://")) &&
-            raw.none {
-                it.code <= 0x20 ||
-                    it.code >= 0x7F ||
-                    it == '\\' ||
-                    it == '@'
-            }
+    internal fun isSafeWebUrlString(raw: String?): Boolean {
+        if (raw == null || raw.length !in 1..2048) return false
+        if (!raw.startsWith("https://") && !raw.startsWith("http://")) return false
+        if (raw.any { it.code <= 0x20 || it.code >= 0x7F || it == '\\' }) return false
+        val rest = raw.substringAfter("://")
+        val authority = rest.substringBefore('/').substringBefore('?').substringBefore('#')
+        return authority.isNotEmpty() && '@' !in authority
+    }
 
     /** Empty-host scheme URI for [Intent.setSelector] so [Intent.ACTION_VIEW]
      * resolves to web browsers rather than domain-specific App Links (#53). */

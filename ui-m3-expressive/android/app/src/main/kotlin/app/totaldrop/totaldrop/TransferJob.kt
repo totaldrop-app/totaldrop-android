@@ -250,6 +250,7 @@ object TransferJob {
             // Finish clearing state even if the Flutter channel threw.
         }
         if (this.generation == generation) {
+            cancelPendingFallback()
             notice = null
             pendingDownloadBytes = UNKNOWN_BYTES
             pendingUploadBytes = UNKNOWN_BYTES
@@ -296,20 +297,35 @@ object TransferJob {
         if (pendingFallbackGeneration != activeGen) {
             cancelPendingFallback()
             pendingFallbackGeneration = activeGen
-            cancelFallback = schedule(STOP_FALLBACK_DELAY_MS) {
+            val handle = try {
+                schedule(STOP_FALLBACK_DELAY_MS) {
+                    if (pendingFallbackGeneration == activeGen) {
+                        cancelFallback = null
+                        pendingFallbackGeneration = null
+                    }
+                    if (accepts(activeGen)) {
+                        dismiss()
+                    }
+                }
+            } catch (e: RuntimeException) {
                 if (pendingFallbackGeneration == activeGen) {
                     cancelFallback = null
                     pendingFallbackGeneration = null
                 }
-                if (accepts(activeGen)) {
-                    dismiss()
-                }
+                throw e
+            }
+            if (pendingFallbackGeneration == activeGen) {
+                cancelFallback = handle
             }
         }
         try {
-            stop.invoke()
+            if (accepts(activeGen)) {
+                stop.invoke()
+            }
         } catch (_: RuntimeException) {
-            cancelPendingFallback()
+            if (pendingFallbackGeneration == activeGen) {
+                cancelPendingFallback()
+            }
             if (accepts(activeGen)) {
                 dismiss()
             }

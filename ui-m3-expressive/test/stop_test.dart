@@ -132,24 +132,117 @@ void main() {
     });
 
     test('stale event after reset does not mutate receive state', () async {
-      final oldEvents = StreamController<TransferEvent>();
-      final repo = FakeRepository();
+      final controller = StreamController<TransferEvent>();
+      final lateStream = _DeferredCancelStream<TransferEvent>(
+        controller.stream,
+      );
+      final repo = _LateAcceptRepository(lateStream);
       final vm = ReceiveViewModel(repository: repo);
       vm.setInput('7-harbor-rocket');
       unawaited(vm.connect());
       repo.connected.complete(FakeOffer());
       await pumpEventQueue();
-      // Swap events stream on FakeRepository so oldEvents stays open.
-      final origEvents = repo.events;
-      repo.events = oldEvents;
       await vm.accept();
-      repo.events = origEvents;
       vm.reset();
-      oldEvents.add(event(EventKind.progress));
+      expect(lateStream.cancelled, isTrue);
+      // Deliver directly to the original listener after reset() cancelled
+      // _sub, exercising ReceiveViewModel._onEvent's generation guard.
+      lateStream.emitAfterCancel(
+        TransferEvent(
+          kind: EventKind.progress,
+          words: const [],
+          done: 5,
+          total: 10,
+          summary: null,
+          error: null,
+        ),
+      );
       await pumpEventQueue();
       expect(vm.stage, ReceiveStage.entering);
       expect(vm.done, 0);
-      await oldEvents.close();
+      expect(vm.total, 0);
+      await lateStream.close();
+      await controller.close();
     });
   });
+}
+
+class _LateAcceptRepository extends FakeRepository {
+  _LateAcceptRepository(this.lateStream);
+  final Stream<TransferEvent> lateStream;
+
+  @override
+  Stream<TransferEvent> accept(
+    Offer offer,
+    String destination,
+    Stopper stopper,
+  ) {
+    accepted.add('files');
+    return lateStream;
+  }
+}
+
+class _DeferredCancelStream<T> extends Stream<T> {
+  _DeferredCancelStream(this._inner);
+  final Stream<T> _inner;
+  bool cancelled = false;
+  void Function(T event)? _onData;
+  _DeferredCancelSubscription<T>? _subscription;
+
+  void emitAfterCancel(T value) => _onData?.call(value);
+
+  Future<void> close() async {
+    await _subscription?.close();
+    _subscription = null;
+  }
+
+  @override
+  StreamSubscription<T> listen(
+    void Function(T event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) {
+    _onData = onData;
+    final sub = _inner.listen(
+      onData,
+      onError: onError,
+      onDone: onDone,
+      cancelOnError: cancelOnError,
+    );
+    final wrapped = _DeferredCancelSubscription<T>(
+      sub,
+      () => cancelled = true,
+    );
+    _subscription = wrapped;
+    return wrapped;
+  }
+}
+
+class _DeferredCancelSubscription<T> implements StreamSubscription<T> {
+  _DeferredCancelSubscription(this._inner, this._onCancel);
+  final StreamSubscription<T> _inner;
+  final void Function() _onCancel;
+
+  @override
+  Future<void> cancel() async {
+    _onCancel();
+  }
+
+  Future<void> close() => _inner.cancel();
+
+  @override
+  bool get isPaused => _inner.isPaused;
+  @override
+  void onData(void Function(T data)? handleData) => _inner.onData(handleData);
+  @override
+  void onDone(void Function()? handleDone) => _inner.onDone(handleDone);
+  @override
+  void onError(Function? handleError) => _inner.onError(handleError);
+  @override
+  void pause([Future<void>? resumeSignal]) => _inner.pause(resumeSignal);
+  @override
+  void resume() => _inner.resume();
+  @override
+  Future<E> asFuture<E>([E? futureValue]) => _inner.asFuture<E>(futureValue);
 }

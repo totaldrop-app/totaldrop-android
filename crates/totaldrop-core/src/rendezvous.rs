@@ -3,6 +3,7 @@
 //
 //! Client side of the rendezvous mailbox (spec section 5).
 
+use std::str::FromStr;
 use std::sync::Arc;
 
 use futures_util::{SinkExt, StreamExt};
@@ -36,12 +37,20 @@ pub(crate) const CODE_NOT_IN_USE: [&str; 3] =
 /// connections in a short time (#394).
 pub(crate) const RATE_LIMITED: &str = "too many requests";
 
+fn has_valid_host(host: &str) -> bool {
+    if host.is_empty() {
+        return false;
+    }
+    let trimmed = host.strip_suffix('.').unwrap_or(host);
+    !trimmed.is_empty() && trimmed.split('.').all(|label| !label.is_empty())
+}
+
 fn has_valid_authority(authority: &str) -> bool {
     let port_part = if let Some(rest) = authority.strip_prefix('[') {
         let Some((host, after)) = rest.split_once(']') else {
             return false;
         };
-        if host.is_empty() {
+        if std::net::Ipv6Addr::from_str(host).is_err() {
             return false;
         }
         if after.is_empty() {
@@ -52,12 +61,12 @@ fn has_valid_authority(authority: &str) -> bool {
         };
         port
     } else if let Some((host, port)) = authority.split_once(':') {
-        if host.is_empty() || host.ends_with("..") || port.contains(':') {
+        if !has_valid_host(host) || port.contains(':') {
             return false;
         }
         port
     } else {
-        return !authority.is_empty() && !authority.ends_with("..");
+        return has_valid_host(authority);
     };
     !port_part.is_empty()
         && !port_part.starts_with('0')
@@ -257,7 +266,14 @@ async fn recv_with(
                     return (Err(Error::Rendezvous("connection closed".into())), false);
                 }
                 Some(Ok(_)) => return (Err(Error::Protocol("unexpected rendezvous frame")), true),
-                Some(Err(e)) => return (Err(Error::Rendezvous(e.to_string())), false),
+                Some(Err(e)) => {
+                    return (
+                        Err(Error::Rendezvous(
+                            crate::relay_directory::sanitize_for_display(&e.to_string()),
+                        )),
+                        false,
+                    );
+                }
             },
             _ = ping.tick() => {
                 if awaiting_pong {
@@ -644,6 +660,12 @@ mod tests {
         assert!(check_url("wss://example.com:443;foo").is_err());
         assert!(check_url("wss://example.com..").is_err());
         assert!(check_url("wss://example.com..:443").is_err());
+        assert!(check_url("wss://.host/v0").is_err());
+        assert!(check_url("wss://a..b/v0").is_err());
+        assert!(check_url("wss://./v0").is_err());
+        assert!(check_url("wss://[not-ipv6]:443/v0").is_err());
+        assert!(check_url("wss://[::1]:8080/v0").is_ok());
+        assert!(check_url("wss://host.:443/v0").is_ok());
         assert!(check_url("wss://[::1]:").is_err());
         assert!(check_url("wss://rendezvous.totaldrop.app:443/v0").is_ok());
     }

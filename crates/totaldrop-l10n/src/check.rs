@@ -86,6 +86,24 @@ fn has_markup(text: &str) -> bool {
     })
 }
 
+/// Whether a string contains no visible characters (only whitespace or
+/// allowed invisible/blank filler marks).
+fn is_visually_blank(raw: &str) -> bool {
+    raw.chars().all(|c| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '\u{200C}'
+                    | '\u{200D}'
+                    | '\u{200E}'
+                    | '\u{200F}'
+                    | '\u{2800}'
+                    | '\u{3164}'
+                    | '\u{034F}'
+            )
+    })
+}
+
 /// What [`run`] found.
 #[derive(Debug, Default)]
 pub struct Report {
@@ -166,7 +184,7 @@ fn check_file(file: &File, all: &[File], report: &mut Report) {
             }
         };
         let raw = file.raw.get(key).map(String::as_str).unwrap_or_default();
-        if raw.trim().is_empty() {
+        if is_visually_blank(raw) {
             report
                 .errors
                 .push(format!("{}: is empty or blank", at(key)));
@@ -862,6 +880,46 @@ mod tests {
             "{:?}",
             report.errors
         );
+
+        for blank in [
+            "\u{200C}\u{2800}",
+            "\u{200E}",
+            "\u{200F}",
+            "\u{200D}",
+            "\u{3164}",
+            "\u{034F}",
+        ] {
+            let blank_tmpl = File {
+                domain: "app",
+                locale: "en".to_owned(),
+                messages: [("title".to_owned(), Message::parse("Title"))]
+                    .into_iter()
+                    .collect(),
+                raw: [("title".to_owned(), "Title".to_owned())]
+                    .into_iter()
+                    .collect(),
+            };
+            let blank_file = File {
+                domain: "app",
+                locale: "tr".to_owned(),
+                messages: [("title".to_owned(), Message::parse(blank))]
+                    .into_iter()
+                    .collect(),
+                raw: [("title".to_owned(), blank.to_owned())]
+                    .into_iter()
+                    .collect(),
+            };
+            let mut blank_report = Report::default();
+            check_file(&blank_file, &[blank_tmpl], &mut blank_report);
+            assert!(
+                blank_report
+                    .errors
+                    .iter()
+                    .any(|e| e.contains("is empty or blank")),
+                "expected blank rejection for {blank:?}, got {:?}",
+                blank_report.errors
+            );
+        }
     }
 
     fn bad_clone() -> File {

@@ -268,43 +268,112 @@ impl Status {
                 || !self.reviewed.get(tag).copied().unwrap_or(false)
                 || self.draft.get(tag).is_some_and(|d| d.contains(key)))
     }
+    fn needs_english(&self, tag: &str, key: &str) -> bool {
+        if self.error.is_some() {
+            return tag != TEMPLATE;
+        }
+        if !self.critical.contains(key) {
+            return false;
+        }
+        for t in layer_tags(tag) {
+            if t == TEMPLATE {
+                return false;
+            }
+            let has = catalog()
+                .files
+                .iter()
+                .any(|f| f.domain == "app" && f.locale == t && f.messages.contains_key(key));
+            if has {
+                return self.is_draft(&t, key);
+            }
+        }
+        false
+    }
+}
+
+fn parse_status_error(msg: impl Into<String>) -> Status {
+    Status {
+        error: Some(msg.into()),
+        ..Status::default()
+    }
+}
+
+fn parse_string_array(value: &serde_json::Value, field: &str) -> Result<BTreeSet<String>, String> {
+    let arr = value
+        .as_array()
+        .ok_or_else(|| format!("`{field}` must be a JSON array"))?;
+    let mut out = BTreeSet::new();
+    for item in arr {
+        let s = item
+            .as_str()
+            .ok_or_else(|| format!("`{field}` must contain only strings"))?;
+        out.insert(s.to_owned());
+    }
+    Ok(out)
 }
 
 fn parse_status(json: &str) -> Status {
+    let mut pos = 0usize;
+    let bytes = json.as_bytes();
+    skip_json_ws(bytes, &mut pos);
+    if let Err(err) = check_json_object_unique_keys(bytes, &mut pos, 0) {
+        return parse_status_error(err);
+    }
+    skip_json_ws(bytes, &mut pos);
+    if pos != bytes.len() {
+        return parse_status_error("trailing data after JSON object");
+    }
     let value = match serde_json::from_str::<serde_json::Value>(json) {
         Ok(v) => v,
-        Err(e) => {
-            return Status {
-                error: Some(e.to_string()),
-                ..Status::default()
-            };
-        }
+        Err(e) => return parse_status_error(e.to_string()),
     };
-    let strings = |v: Option<&serde_json::Value>| -> BTreeSet<String> {
-        v.and_then(serde_json::Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(|s| s.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default()
+    let Some(root) = value.as_object() else {
+        return parse_status_error("not a JSON object");
+    };
+    let Some(critical_val) = root.get("critical") else {
+        return parse_status_error("missing `critical` array");
+    };
+    let critical = match parse_string_array(critical_val, "critical") {
+        Ok(set) if !set.is_empty() => set,
+        Ok(_) => return parse_status_error("`critical` list is empty"),
+        Err(err) => return parse_status_error(err),
     };
     let mut status = Status {
-        critical: strings(value.get("critical")),
+        critical,
         ..Status::default()
     };
-    if let Some(languages) = value
-        .get("languages")
-        .and_then(serde_json::Value::as_object)
-    {
-        for (tag, info) in languages {
-            let reviewed = info
-                .get("reviewed")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false);
+    if let Some(languages_val) = root.get("languages") {
+        let Some(languages) = languages_val.as_object() else {
+            return parse_status_error("`languages` must be a JSON object");
+        };
+        for (tag, info_val) in languages {
+            let Some(info) = info_val.as_object() else {
+                return parse_status_error(format!("languages.{tag} must be a JSON object"));
+            };
+            let reviewed = match info.get("reviewed") {
+                None => false,
+                Some(v) => match v.as_bool() {
+                    Some(b) => b,
+                    None => {
+                        return parse_status_error(format!(
+                            "languages.{tag}.reviewed must be a boolean"
+                        ));
+                    }
+                },
+            };
             status.reviewed.insert(tag.clone(), reviewed);
-            status.draft.insert(tag.clone(), strings(info.get("draft")));
-            if let Some(words) = info.get("noWords").and_then(serde_json::Value::as_str) {
+            let draft = match info.get("draft") {
+                None => BTreeSet::new(),
+                Some(v) => match parse_string_array(v, &format!("languages.{tag}.draft")) {
+                    Ok(set) => set,
+                    Err(err) => return parse_status_error(err),
+                },
+            };
+            status.draft.insert(tag.clone(), draft);
+            if let Some(words_val) = info.get("noWords") {
+                let Some(words) = words_val.as_str() else {
+                    return parse_status_error(format!("languages.{tag}.noWords must be a string"));
+                };
                 status
                     .no_words
                     .insert(tag.clone(), words.split('|').map(str::to_owned).collect());
@@ -339,26 +408,7 @@ pub fn is_draft(tag: &str, key: &str) -> bool {
 /// inherit) holds an unreviewed draft of a safety-critical string.
 #[must_use]
 pub fn needs_english(tag: &str, key: &str) -> bool {
-    let st = status();
-    if st.error.is_some() {
-        return tag != TEMPLATE;
-    }
-    if !st.critical.contains(key) {
-        return false;
-    }
-    for t in layer_tags(tag) {
-        if t == TEMPLATE {
-            return false;
-        }
-        let has = catalog()
-            .files
-            .iter()
-            .any(|f| f.domain == "app" && f.locale == t && f.messages.contains_key(key));
-        if has {
-            return status().is_draft(&t, key);
-        }
-    }
-    false
+    status().needs_english(tag, key)
 }
 
 /// Whether any text in language `tag`, or in a language it falls back to,
@@ -1343,9 +1393,40 @@ mod tests {
 
     #[test]
     fn parse_status_fails_closed_on_invalid_json() {
-        let st = parse_status("{not json");
-        assert!(st.error.is_some());
-        assert!(st.is_draft("tr", "verificationTitle"));
-        assert!(!st.is_draft("en", "verificationTitle"));
+        let cases = [
+            "{not json",
+            "{}",
+            "[]",
+            "null",
+            r#"{"critical":[]}"#,
+            r#"{"critical":["verificationTitle",123]}"#,
+            r#"{"critical":["verificationTitle"],"languages":{"tr":{"reviewed":"true"}}}"#,
+            r#"{"critical":["verificationTitle"],"critical":[]}"#,
+            r#"{"critical":["verificationTitle"],"languages":[]}"#,
+            r#"{"critical":["verificationTitle"],"languages":{"tr":{"draft":[1]}}}"#,
+            r#"{"critical":["verificationTitle"],"languages":{"tr":{"noWords":42}}}"#,
+        ];
+        for raw in cases {
+            let st = parse_status(raw);
+            assert!(st.error.is_some(), "expected error for {raw}");
+            assert!(st.critical.is_empty(), "expected empty critical for {raw}");
+            assert!(
+                st.is_draft("tr", "verificationTitle"),
+                "expected is_draft fail-closed for {raw}"
+            );
+            assert!(
+                st.needs_english("tr", "verificationTitle"),
+                "expected needs_english fail-closed for {raw}"
+            );
+            assert!(!st.is_draft("en", "verificationTitle"));
+            assert!(!st.needs_english("en", "verificationTitle"));
+        }
+
+        let valid = parse_status(
+            r#"{"critical":["verificationTitle"],"languages":{"tr":{"reviewed":true,"draft":[],"noWords":"hayir|h"}}}"#,
+        );
+        assert!(valid.error.is_none());
+        assert!(!valid.is_draft("tr", "verificationTitle"));
+        assert!(!valid.needs_english("tr", "verificationTitle"));
     }
 }

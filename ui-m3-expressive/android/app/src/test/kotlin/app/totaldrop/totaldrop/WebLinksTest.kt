@@ -15,6 +15,9 @@ class WebLinksTest {
     fun acceptsNormalizedHttpAndHttpsStrings() {
         assertTrue(WebLinks.isSafeWebUrlString("https://totaldrop.app/docs"))
         assertTrue(WebLinks.isSafeWebUrlString("http://192.168.1.10:8080/"))
+        assertTrue(WebLinks.isSafeWebUrlString("https://mastodon.social/@alice"))
+        assertTrue(WebLinks.isSafeWebUrlString("https://www.youtube.com/@handle"))
+        assertTrue(WebLinks.isSafeWebUrlString("https://example.com/search?q=user@example.org"))
         assertEquals(
             "https://",
             WebLinks.browserSelectorUri("https://totaldrop.app/r#7-harbor-rocket"),
@@ -36,6 +39,10 @@ class WebLinksTest {
         assertFalse(WebLinks.isSafeWebUrlString("https://a.com https://b.com"))
         assertFalse(WebLinks.isSafeWebUrlString("https://a.com\n"))
         assertFalse(WebLinks.isSafeWebUrlString("https://a.com\\@evil.com"))
+        assertFalse(WebLinks.isSafeWebUrlString("https://example.com\\@evil.example/"))
+        assertFalse(WebLinks.isSafeWebUrlString("https://user@example.com/"))
+        assertFalse(WebLinks.isSafeWebUrlString("https://evil.example@trusted.example/path"))
+        assertFalse(WebLinks.isSafeWebUrlString("https:///path"))
         assertFalse(WebLinks.isSafeWebUrlString("https://good.example@evil.example/"))
         assertFalse(WebLinks.isSafeWebUrlString("https://münchen.de/"))
         assertFalse(WebLinks.isSafeWebUrlString("https://a.com/\u007F"))
