@@ -42,7 +42,7 @@ use totaldrop_proto::TransferCode;
 use totaldrop_proto::wire::{Certificate, Hints};
 
 pub use error::{Cause, Error, Result};
-pub use stop::Stop;
+pub use stop::{CleanupOutcome, Stop};
 pub use transfer::{
     MAX_TEXT, OfferSummary, PrePublishHook, ReceiveReport, SendReport, TEXT_FILE, check_destination,
 };
@@ -193,7 +193,8 @@ impl PathOptions {
 }
 
 /// A relay URL in a form two spellings of the same relay share: scheme and
-/// host in lower case, the default port filled in, trailing `/` removed.
+/// host in lower case (trailing `.` trimmed), the default port filled in,
+/// consecutive `/` collapsed, trailing `/` removed, and query strings rejected.
 fn relay_identity(url: &str) -> Option<(String, String, u16, String)> {
     let uri: tokio_tungstenite::tungstenite::http::Uri = url.parse().ok()?;
     let scheme = uri.scheme_str()?.to_ascii_lowercase();
@@ -210,12 +211,24 @@ fn relay_identity(url: &str) -> Option<(String, String, u16, String)> {
         (None, "ws") => 80,
         _ => return None,
     };
-    let host = uri.host()?.to_ascii_lowercase();
-    let path = uri
-        .path_and_query()
-        .map_or("", |p| p.as_str())
-        .trim_end_matches('/')
-        .to_owned();
+    let host = uri.host()?.trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() || uri.query().is_some() {
+        return None;
+    }
+    let mut path = String::with_capacity(uri.path().len());
+    let mut prev_slash = false;
+    for ch in uri.path().chars() {
+        if ch == '/' {
+            if !prev_slash {
+                path.push('/');
+                prev_slash = true;
+            }
+        } else {
+            path.push(ch);
+            prev_slash = false;
+        }
+    }
+    let path = path.trim_end_matches('/').to_owned();
     Some((scheme, host, port, path))
 }
 
@@ -977,8 +990,11 @@ impl IncomingOffer {
     }
 
     /// Like [`IncomingOffer::accept`], until `stop` is stopped: then the
-    /// sender is told, partial files are removed and the transfer ends with
-    /// [`Error::Stopped`]. Files already placed stay.
+    /// sender is told, teardown runs with a bounded wait for blocked writers,
+    /// partial files and empty created directories are removed best-effort,
+    /// and the transfer ends with [`Error::Stopped`]. Callers that need to
+    /// wait for background teardown or check for unremoved items should await
+    /// [`Stop::wait_cleanup_outcome`]. Files already placed stay.
     pub async fn accept_with(
         self,
         dest: &Path,
@@ -1588,11 +1604,25 @@ mod tests {
             source: None,
         };
 
-        // Hosted relay identity normalizes case, default port, and trailing slash.
+        // Hosted relay identity normalizes case, default port, trailing dot,
+        // duplicate slashes, and trailing slash; query strings are rejected.
         assert!(relay::is_hosted_relay(relay::DEFAULT_RELAY));
         assert!(relay::is_hosted_relay(
             "WSS://RELAY.TOTALDROP.APP:443/v0/relay/"
         ));
+        assert!(relay::is_hosted_relay(
+            "wss://relay.totaldrop.app./v0/relay"
+        ));
+        assert!(relay::is_hosted_relay(
+            "wss://relay.totaldrop.app//v0///relay/"
+        ));
+        assert!(!relay::is_hosted_relay(
+            "wss://relay.totaldrop.app/v0/relay?x=1"
+        ));
+        assert!(!relay::is_hosted_relay(
+            "wss://relay.totaldrop.app/v0/relay?"
+        ));
+        assert_eq!(relay_identity("wss://./v0/relay"), None);
         assert!(!relay::is_hosted_relay("wss://relay.example.org/v0/relay"));
         assert!(!relay::is_hosted_relay(
             "wss://relay.totaldrop.app:8443/v0/relay"
