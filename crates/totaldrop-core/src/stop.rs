@@ -15,12 +15,55 @@ use tokio::sync::Notify;
 #[derive(Debug, Clone, Default)]
 pub struct Stop(Arc<Inner>);
 
+/// Summary of staging items that could not be removed by cleanup passes
+/// associated with a [`Stop`] handle.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CleanupOutcome {
+    /// Partial (`.part`) files that remain after cleanup attempts.
+    pub pending_parts: usize,
+    /// Empty created directories that remain after cleanup attempts.
+    pub pending_dirs: usize,
+}
+
+impl CleanupOutcome {
+    /// Whether every tracked partial file and empty created directory was removed.
+    pub fn is_clean(&self) -> bool {
+        self.pending_parts == 0 && self.pending_dirs == 0
+    }
+}
+
+#[derive(Debug, Default)]
+struct LeftoverCounts {
+    pending_parts: AtomicUsize,
+    pending_dirs: AtomicUsize,
+}
+
+/// Per-operation cleanup outcome slot registered once with [`Stop`].
+///
+/// Replacing the counts on every cleanup pass avoids double-counting across
+/// synchronous drop cleanup and later retry passes.
+#[derive(Debug, Clone)]
+pub(crate) struct CleanupSlot(Arc<LeftoverCounts>);
+
+impl CleanupSlot {
+    pub(crate) fn set(&self, pending_parts: usize, pending_dirs: usize) {
+        self.0.pending_parts.store(pending_parts, Ordering::SeqCst);
+        self.0.pending_dirs.store(pending_dirs, Ordering::SeqCst);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn clear(&self) {
+        self.set(0, 0);
+    }
+}
+
 #[derive(Debug, Default)]
 struct Inner {
     notify: Notify,
     stopped: AtomicBool,
     cleanup_notify: Notify,
     active_cleanups: AtomicUsize,
+    cleanup_slots: std::sync::Mutex<Vec<Arc<LeftoverCounts>>>,
 }
 
 pub(crate) struct CleanupDec(Arc<Inner>);
@@ -71,8 +114,24 @@ impl Stop {
         CleanupDec(Arc::clone(&self.0))
     }
 
+    /// Registers a single leftover-count slot for one receive or cleanup worker.
+    pub(crate) fn register_cleanup_slot(&self) -> CleanupSlot {
+        let slot = Arc::new(LeftoverCounts::default());
+        let mut slots = self
+            .0
+            .cleanup_slots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        slots.push(Arc::clone(&slot));
+        CleanupSlot(slot)
+    }
+
     /// Records a background cleanup task (such as aborted receive stream or
     /// placement shutdown) that must finish before teardown reports complete.
+    ///
+    /// Note: requires an active ambient Tokio runtime handle (`Handle::try_current`).
+    /// If called outside a Tokio runtime, the task handle cannot be spawned onto
+    /// a waiter here and is not tracked by [`Stop::wait_cleanup`].
     pub(crate) fn register_cleanup(&self, handle: tokio::task::JoinHandle<()>) {
         if handle.is_finished() {
             return;
@@ -106,6 +165,33 @@ impl Stop {
             }
             notified.await;
         }
+    }
+
+    /// Returns the total unremoved partial files and empty created directories
+    /// currently recorded across cleanup slots registered on this handle.
+    pub fn cleanup_outcome(&self) -> CleanupOutcome {
+        let slots = self
+            .0
+            .cleanup_slots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut out = CleanupOutcome::default();
+        for slot in slots.iter() {
+            out.pending_parts = out
+                .pending_parts
+                .saturating_add(slot.pending_parts.load(Ordering::SeqCst));
+            out.pending_dirs = out
+                .pending_dirs
+                .saturating_add(slot.pending_dirs.load(Ordering::SeqCst));
+        }
+        out
+    }
+
+    /// Waits for every registered cleanup task and returns the resulting
+    /// leftover counts.
+    pub async fn wait_cleanup_outcome(&self) -> CleanupOutcome {
+        self.wait_cleanup().await;
+        self.cleanup_outcome()
     }
 }
 
@@ -239,5 +325,52 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn cleanup_outcome_tracks_leftovers_without_double_counting() {
+        let stop = Stop::new();
+        assert_eq!(stop.wait_cleanup_outcome().await, CleanupOutcome::default());
+        assert!(stop.cleanup_outcome().is_clean());
+
+        let slot_a = stop.register_cleanup_slot();
+        let slot_b = stop.register_cleanup_slot();
+        let guard = stop.begin_cleanup();
+
+        // Repeated updates replace slot counts instead of accumulating.
+        slot_a.set(2, 3);
+        slot_a.set(1, 2);
+        slot_b.set(0, 1);
+        assert_eq!(
+            stop.cleanup_outcome(),
+            CleanupOutcome {
+                pending_parts: 1,
+                pending_dirs: 3,
+            }
+        );
+        assert!(!stop.cleanup_outcome().is_clean());
+
+        let waiter = tokio::spawn({
+            let s = stop.clone();
+            async move { s.wait_cleanup_outcome().await }
+        });
+        assert!(!waiter.is_finished());
+
+        slot_a.set(1, 0);
+        drop(guard);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), waiter)
+                .await
+                .unwrap()
+                .unwrap(),
+            CleanupOutcome {
+                pending_parts: 1,
+                pending_dirs: 1,
+            }
+        );
+
+        slot_a.clear();
+        slot_b.clear();
+        assert!(stop.wait_cleanup_outcome().await.is_clean());
     }
 }

@@ -472,6 +472,10 @@ fn endpoint_on(
             rustls::server::AlwaysResolvesServerRawPublicKeys::new(own.certified(&provider)?),
         ));
     server_tls.alpn_protocols = vec![ALPN.to_vec()];
+    // No session tickets or server-side resumption cache: every connection is
+    // fresh and unlinkable (matches client `Resumption::disabled()`).
+    server_tls.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
+    server_tls.send_tls13_tickets = 0;
     let server_crypto =
         QuicServerConfig::try_from(server_tls).map_err(|e| Error::Connect(e.to_string()))?;
     let mut server = quinn::ServerConfig::with_crypto(Arc::new(server_crypto));
@@ -521,6 +525,13 @@ pub(crate) fn close_stopped(
     conn.close(0u32.into(), b"stopped");
 }
 
+/// Maximum accepted connections queued between accept/dial tasks and
+/// [`sender_connection`].
+const MAX_PENDING_CONNS: usize = 16;
+
+/// Maximum concurrently accepted connections awaiting the receiver's control stream.
+const MAX_AWAITING_STREAM: usize = 8;
+
 /// The next incoming connection whose handshake completes; the pinned key
 /// check inside TLS turns away anyone else. With `relay_only`, a connection
 /// that did not come through the relay is closed too: in privacy mode this
@@ -536,7 +547,7 @@ async fn accept_one(endpoint: &quinn::Endpoint, relay_only: bool) -> Result<quin
             incoming.refuse();
             continue;
         }
-        if let Ok(conn) = incoming.await {
+        if let Ok(Ok(conn)) = tokio::time::timeout(HANDSHAKE, incoming).await {
             return Ok(conn);
         }
     }
@@ -609,7 +620,7 @@ pub async fn sender_connection(
     receiver: &Paths,
     wait: Duration,
 ) -> Result<(quinn::Connection, quinn::SendStream, quinn::RecvStream)> {
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<quinn::Connection>();
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<quinn::Connection>(MAX_PENDING_CONNS);
     let mut sources = tokio::task::JoinSet::new();
     let connected = Arc::new(std::sync::atomic::AtomicBool::new(false));
     // The relay link opens on the sender's own clock: at once with no direct
@@ -641,8 +652,17 @@ pub async fn sender_connection(
         let relay_only = receiver.relay_only;
         sources.spawn(async move {
             while let Ok(conn) = accept_one(&endpoint, relay_only).await {
-                if tx.send(conn).is_err() {
-                    break;
+                if let Err(err) = tx.try_send(conn) {
+                    let full = matches!(err, tokio::sync::mpsc::error::TrySendError::Full(_));
+                    match err {
+                        tokio::sync::mpsc::error::TrySendError::Full(c)
+                        | tokio::sync::mpsc::error::TrySendError::Closed(c) => {
+                            c.close(0u32.into(), b"too many connections");
+                        }
+                    }
+                    if !full {
+                        break;
+                    }
                 }
             }
         });
@@ -652,7 +672,7 @@ pub async fn sender_connection(
         sources.spawn(async move {
             tokio::time::sleep(REVERSE_DELAY).await;
             if let Ok(conn) = connect_any(&endpoint, &dial).await {
-                let _ = tx.send(conn);
+                let _ = tx.send(conn).await;
             }
         });
     } else {
@@ -666,14 +686,21 @@ pub async fn sender_connection(
             tokio::select! {
                 Some(conn) = rx.recv() => {
                     connected.store(true, std::sync::atomic::Ordering::SeqCst);
+                    if open.len() >= MAX_AWAITING_STREAM {
+                        conn.close(0u32.into(), b"too many connections");
+                        continue;
+                    }
                     open.push(conn.clone());
                     waiting.spawn(async move {
                         conn.accept_bi().await.map(|(s, r)| (conn, s, r))
                     });
                 }
                 Some(done) = waiting.join_next(), if !waiting.is_empty() => {
-                    if let Ok(Ok(found)) = done {
-                        return Some(found);
+                    match done {
+                        Ok(Ok(found)) => return Some(found),
+                        Ok(Err(_)) | Err(_) => {
+                            open.retain(|c| c.close_reason().is_none());
+                        }
                     }
                 }
                 else => return None,

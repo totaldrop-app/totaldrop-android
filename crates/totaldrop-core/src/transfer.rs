@@ -248,6 +248,78 @@ impl Drop for AbortOnDrop {
     }
 }
 
+fn digest_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    // `blake3::Hash::eq` delegates to `constant_time_eq::constant_time_eq_32`.
+    blake3::Hash::from_bytes(*a) == blake3::Hash::from_bytes(*b)
+}
+
+#[cfg(unix)]
+type FileId = (u64, u64);
+#[cfg(not(unix))]
+type FileId = ();
+
+fn file_id(meta: &std::fs::Metadata) -> FileId {
+    #[cfg(unix)]
+    {
+        (meta.dev(), meta.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DirRecord {
+    path: PathBuf,
+    #[cfg(unix)]
+    id: Option<(u64, u64)>,
+}
+
+impl DirRecord {
+    #[cfg(test)]
+    fn from_path(path: PathBuf) -> Self {
+        #[cfg(unix)]
+        let id = std::fs::symlink_metadata(&path)
+            .ok()
+            .filter(|m| m.file_type().is_dir())
+            .map(|m| (m.dev(), m.ino()));
+        Self {
+            path,
+            #[cfg(unix)]
+            id,
+        }
+    }
+}
+
+/// Remove a staged `.part` file only if it is still the regular file created
+/// by this receive. Returns `true` when the record can be dropped (removed,
+/// `NotFound`, non-file, or mismatched identity), and `false` when removal
+/// failed with a non-`NotFound` error and must be retained for retry.
+fn remove_owned_part(path: &Path, expected_id: Option<FileId>) -> bool {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
+        Err(_) => return false,
+    };
+    if !meta.file_type().is_file() {
+        return true;
+    }
+    #[cfg(unix)]
+    if let Some(id) = expected_id
+        && file_id(&meta) != id
+    {
+        return true;
+    }
+    #[cfg(not(unix))]
+    let _ = expected_id;
+    match std::fs::remove_file(path) {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(_) => false,
+    }
+}
+
 /// Shared cleanup state for an active `accept` call (#528).
 ///
 /// Locking `ReceiveState` serializes `.part` creation, final placement, and
@@ -259,28 +331,38 @@ impl Drop for AbortOnDrop {
 struct ReceiveState {
     abandoned: bool,
     cleaned: bool,
-    parts: HashSet<PathBuf>,
-    dirs: Vec<PathBuf>,
+    parts: HashMap<PathBuf, Option<FileId>>,
+    dirs: Vec<DirRecord>,
+    cleanup_slot: Option<crate::stop::CleanupSlot>,
 }
 
 impl ReceiveState {
+    fn sync_cleanup_slot(&self) {
+        if let Some(slot) = &self.cleanup_slot {
+            if self.cleaned {
+                slot.set(self.parts.len(), self.dirs.len());
+            } else {
+                slot.set(0, 0);
+            }
+        }
+    }
+
     fn clean_now(&mut self) {
         self.abandoned = true;
         self.cleaned = true;
-        let parts: Vec<PathBuf> = self.parts.drain().collect();
-        for part in parts {
-            if std::fs::remove_file(&part).is_err() && std::fs::symlink_metadata(&part).is_ok() {
-                self.parts.insert(part);
+        let parts: Vec<(PathBuf, Option<FileId>)> = self.parts.drain().collect();
+        for (part, id) in parts {
+            if !remove_owned_part(&part, id) {
+                self.parts.insert(part, id);
             }
         }
         let dirs = std::mem::take(&mut self.dirs);
         // Retry briefly on transient Windows delete-pending / AV locks
-        // so empty created folders are not left behind (#92).
-        remove_created_dirs(&dirs);
-        self.dirs = dirs
-            .into_iter()
-            .filter(|d| std::fs::symlink_metadata(d).is_ok())
-            .collect();
+        // so empty created folders are not left behind (#92). Retain only
+        // records whose removal failed with a non-`NotFound` error — never
+        // re-adopt a replacement pathname via a post-removal stat check.
+        self.dirs = remove_created_dirs(&dirs);
+        self.sync_cleanup_slot();
     }
 }
 
@@ -344,13 +426,17 @@ impl Drop for PartFile {
                 gate.spawn_unlink(path, Arc::clone(&self.state));
             } else {
                 let mut st = self.state.lock();
-                if std::fs::remove_file(&path).is_ok() || std::fs::symlink_metadata(&path).is_err()
+                if let Some(&id) = st.parts.get(&path)
+                    && remove_owned_part(&path, id)
                 {
                     st.parts.remove(&path);
+                    st.sync_cleanup_slot();
                 }
             }
         } else {
-            self.state.lock().parts.remove(&path);
+            let mut st = self.state.lock();
+            st.parts.remove(&path);
+            st.sync_cleanup_slot();
         }
     }
 }
@@ -474,6 +560,7 @@ impl ReceiveCleanup {
         stop: Stop,
         progress: Arc<ProgressGate>,
     ) -> Self {
+        state.lock().cleanup_slot = Some(stop.register_cleanup_slot());
         Self {
             state,
             gate: Some(gate),
@@ -709,16 +796,21 @@ impl PlacementGate {
             rt.spawn_blocking(move || {
                 let _guard = guard;
                 let mut st = state.lock();
-                if std::fs::remove_file(&path).is_ok() || std::fs::symlink_metadata(&path).is_err()
+                if let Some(&id) = st.parts.get(&path)
+                    && remove_owned_part(&path, id)
                 {
                     st.parts.remove(&path);
+                    st.sync_cleanup_slot();
                 }
             });
             return;
         }
         let mut st = state.lock();
-        if std::fs::remove_file(&path).is_ok() || std::fs::symlink_metadata(&path).is_err() {
+        if let Some(&id) = st.parts.get(&path)
+            && remove_owned_part(&path, id)
+        {
             st.parts.remove(&path);
+            st.sync_cleanup_slot();
         }
     }
 
@@ -740,10 +832,11 @@ impl PlacementGate {
                 tokio::task::spawn_blocking(move || {
                     let _guard = guard;
                     let mut st = state.lock();
-                    if std::fs::remove_file(&path).is_ok()
-                        || std::fs::symlink_metadata(&path).is_err()
+                    if let Some(&id) = st.parts.get(&path)
+                        && remove_owned_part(&path, id)
                     {
                         st.parts.remove(&path);
+                        st.sync_cleanup_slot();
                     }
                     let _ = tx.send(());
                 });
@@ -751,9 +844,11 @@ impl PlacementGate {
             }
             Err(_) => {
                 let mut st = state.lock();
-                if std::fs::remove_file(&path).is_ok() || std::fs::symlink_metadata(&path).is_err()
+                if let Some(&id) = st.parts.get(&path)
+                    && remove_owned_part(&path, id)
                 {
                     st.parts.remove(&path);
+                    st.sync_cleanup_slot();
                 }
                 None
             }
@@ -860,6 +955,7 @@ impl PlacementGate {
                 let r = place_no_clobber(&part.path, &dir, &name);
                 if r.is_ok() && !part.path.exists() {
                     st.parts.remove(&part.path);
+                    st.sync_cleanup_slot();
                     part.keep = true;
                 }
                 r
@@ -1394,7 +1490,7 @@ async fn send_entry(
             let expected = expected_chunks
                 .get(chunk_idx)
                 .ok_or(Error::Protocol("chunk count"))?;
-            if *blake3::hash(slot).as_bytes() != *expected {
+            if !digest_eq(blake3::hash(slot).as_bytes(), expected) {
                 return Err(match source_path.as_deref() {
                     Some(p) => changed_after_scan(p),
                     None => Error::Protocol("chunk hash mismatch"),
@@ -1412,7 +1508,7 @@ async fn send_entry(
             }
             if chunk_hashes.is_some()
                 && let Some(expected_whole) = entry.hash
-                && *whole_hasher.finalize().as_bytes() != expected_whole
+                && !digest_eq(whole_hasher.finalize().as_bytes(), &expected_whole)
             {
                 return Err(changed_after_scan(p));
             }
@@ -2021,18 +2117,62 @@ fn free_name(dir: &Path, name: &str, taken: &HashSet<String>) -> Result<String> 
     Err(Error::Io(std::io::Error::other("no free name")))
 }
 
+/// Atomically copy `tmp` into a newly created `candidate` (`O_CREAT | O_EXCL`),
+/// returning `Err(AlreadyExists)` without touching any existing file or
+/// symlink at `candidate`. Removes `candidate` if copying or syncing fails.
+fn copy_no_clobber(tmp: &Path, candidate: &Path) -> std::io::Result<Option<FileId>> {
+    let mut dst = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(candidate)?;
+    let cand_id = dst
+        .metadata()
+        .ok()
+        .filter(|m| m.file_type().is_file())
+        .map(|m| file_id(&m));
+    let copy_res = (|| -> std::io::Result<()> {
+        let mut src = std::fs::File::open(tmp)?;
+        let src_meta = src.metadata()?;
+        std::io::copy(&mut src, &mut dst)?;
+        dst.sync_all()?;
+        if let Ok(modified) = src_meta.modified() {
+            let _ = dst.set_modified(modified);
+        }
+        Ok(())
+    })();
+    drop(dst);
+    if let Err(err) = copy_res {
+        let _ = remove_owned_part(candidate, cand_id);
+        return Err(err);
+    }
+    Ok(cand_id)
+}
+
 /// Move a verified temporary file to `name` in `dir` without ever replacing
-/// an existing file. A hard link fails atomically if the name exists, so a
-/// file that appears at the last moment is never overwritten; then the
-/// temporary name is removed. Filesystems without hard links fall back to a
-/// checked rename.
-fn place_no_clobber(tmp: &Path, dir: &Path, name: &str) -> Result<PathBuf> {
+/// an existing file or symlink. A hard link fails atomically if the name
+/// exists, so a file that appears at the last moment is never overwritten; then
+/// the temporary name is removed. Only `Unsupported` and `CrossesDevices`
+/// fall back to an atomic `create_new` copy + `sync_all` + unlink (never a
+/// check-then-rename). Other errors such as `PermissionDenied` fail closed.
+fn place_no_clobber_with<L>(tmp: &Path, dir: &Path, name: &str, mut link: L) -> Result<PathBuf>
+where
+    L: FnMut(&Path, &Path) -> std::io::Result<()>,
+{
+    let tmp_id = std::fs::symlink_metadata(tmp)
+        .ok()
+        .filter(|m| m.file_type().is_file())
+        .map(|m| file_id(&m));
     let mut taken = HashSet::new();
     for _ in 0..10_000 {
         let candidate = dir.join(free_name(dir, name, &taken)?);
-        match std::fs::hard_link(tmp, &candidate) {
+        match link(tmp, &candidate) {
             Ok(()) => {
-                unlink_probe_with_retry(tmp, |p| std::fs::remove_file(p), std::thread::sleep)?;
+                if let Err(err) =
+                    unlink_probe_with_retry(tmp, |p| std::fs::remove_file(p), std::thread::sleep)
+                {
+                    let _ = remove_owned_part(&candidate, tmp_id);
+                    return Err(err);
+                }
                 return Ok(candidate);
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -2040,19 +2180,40 @@ fn place_no_clobber(tmp: &Path, dir: &Path, name: &str) -> Result<PathBuf> {
                     taken.insert(n.to_lowercase());
                 }
             }
-            Err(_) => {
-                if std::fs::symlink_metadata(&candidate).is_ok() {
-                    if let Some(n) = candidate.file_name().and_then(|n| n.to_str()) {
-                        taken.insert(n.to_lowercase());
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::Unsupported | std::io::ErrorKind::CrossesDevices
+                ) =>
+            {
+                match copy_no_clobber(tmp, &candidate) {
+                    Ok(cand_id) => {
+                        if let Err(err) = unlink_probe_with_retry(
+                            tmp,
+                            |p| std::fs::remove_file(p),
+                            std::thread::sleep,
+                        ) {
+                            let _ = remove_owned_part(&candidate, cand_id);
+                            return Err(err);
+                        }
+                        return Ok(candidate);
                     }
-                    continue;
+                    Err(copy_err) if copy_err.kind() == std::io::ErrorKind::AlreadyExists => {
+                        if let Some(n) = candidate.file_name().and_then(|n| n.to_str()) {
+                            taken.insert(n.to_lowercase());
+                        }
+                    }
+                    Err(copy_err) => return Err(Error::Io(copy_err)),
                 }
-                std::fs::rename(tmp, &candidate)?;
-                return Ok(candidate);
             }
+            Err(e) => return Err(Error::Io(e)),
         }
     }
     Err(Error::Io(std::io::Error::other("no free name")))
+}
+
+fn place_no_clobber(tmp: &Path, dir: &Path, name: &str) -> Result<PathBuf> {
+    place_no_clobber_with(tmp, dir, name, |src, dst| std::fs::hard_link(src, dst))
 }
 
 /// Refuse any path that is not `dest` followed by plain names. This is a
@@ -2072,20 +2233,36 @@ fn check_beneath(dest: &Path, path: &Path) -> Result<()> {
     }
 }
 
-/// Create a directory, refusing to go through anything that is not a plain
-/// directory we can see (never follows symbolic links).
-/// Returns whether it created the directory.
-fn make_dir(path: &Path) -> Result<bool> {
+/// Create a directory atomically and capture its ownership identity.
+/// Fails with `AlreadyExists` if any entry already exists at `path`.
+fn create_dir_owned(path: &Path) -> std::io::Result<DirRecord> {
+    std::fs::create_dir(path)?;
+    let meta = std::fs::symlink_metadata(path)?;
+    if !meta.file_type().is_dir() {
+        return Err(std::io::Error::other(format!(
+            "{} changed while creating directory",
+            path.display()
+        )));
+    }
+    Ok(DirRecord {
+        path: path.to_path_buf(),
+        #[cfg(unix)]
+        id: Some((meta.dev(), meta.ino())),
+    })
+}
+
+/// Ensure a nested subdirectory beneath a top-level folder already claimed by
+/// this receive exists as a real directory (never follows symbolic links).
+/// Returns `Ok(Some(record))` when this call created the directory.
+fn make_dir_owned(path: &Path) -> Result<Option<DirRecord>> {
     match std::fs::symlink_metadata(path) {
-        Ok(m) if m.file_type().is_dir() => Ok(false),
+        Ok(m) if m.file_type().is_dir() => Ok(None),
         Ok(_) => Err(Error::Io(std::io::Error::other(format!(
             "{} exists and is not a directory",
             path.display()
         )))),
-        Err(_) => {
-            std::fs::create_dir(path)?;
-            Ok(true)
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Some(create_dir_owned(path)?)),
+        Err(e) => Err(Error::Io(e)),
     }
 }
 
@@ -2224,7 +2401,12 @@ async fn receive_stream(
             .write(true)
             .create_new(true)
             .open(&tmp_path)?;
-        st.parts.insert(tmp_path.clone());
+        let id = f
+            .metadata()
+            .ok()
+            .filter(|m| m.file_type().is_file())
+            .map(|m| file_id(&m));
+        st.parts.insert(tmp_path.clone(), id);
         f
     };
     // From here on the partial file goes away unless it is placed, also
@@ -2313,7 +2495,7 @@ async fn receive_stream(
                 writer.get_mut().file = None;
                 return Err(Error::Protocol("incomplete file"));
             }
-            let hash_ok = hasher.finalize().as_bytes() == &expected_hash;
+            let hash_ok = digest_eq(hasher.finalize().as_bytes(), &expected_hash);
             if !hash_ok {
                 writer.get_mut().file = None;
                 return Ok((guard, false));
@@ -2653,7 +2835,7 @@ async fn read_text(
     if read_frame(stream, MAX_FRAME).await?.is_some() {
         return Err(Error::Protocol("data after the final chunk"));
     }
-    Ok((blake3::hash(&out).as_bytes() == &expected).then_some(out))
+    Ok(digest_eq(blake3::hash(&out).as_bytes(), &expected).then_some(out))
 }
 
 /// Accept an offer and write everything beneath `dest`. A text (#313)
@@ -2950,21 +3132,13 @@ where
             }
             renames.push((top.clone(), free));
         }
-        let top_slot_by_name: std::collections::HashMap<&str, usize> = renames
+        let top_slot_by_name: std::collections::HashMap<String, usize> = renames
             .iter()
             .enumerate()
-            .map(|(idx, (from, _))| (from.as_str(), idx))
+            .map(|(idx, (from, _))| (from.clone(), idx))
             .collect();
-        let rename_map: std::collections::HashMap<&str, &str> = renames
-            .iter()
-            .map(|(from, to)| (from.as_str(), to.as_str()))
-            .collect();
-        let rename_top = |seg: &str| {
-            rename_map
-                .get(seg)
-                .map_or_else(|| seg.to_owned(), |t| (*t).to_owned())
-        };
 
+        let mut claimed_top_dirs: HashSet<usize> = HashSet::new();
         let mut top_file_slots = std::collections::HashMap::new();
         let mut top_dir_file_slots = std::collections::HashMap::new();
         let mut top_dirs_with_files = HashSet::new();
@@ -2981,35 +3155,116 @@ where
                 .and_then(|first| top_slot_by_name.get(first.as_str()).copied());
             let mut path = canonical_dir.clone();
             for (n, seg) in safe.segments().iter().enumerate() {
+                let needs_dir =
+                    n.saturating_add(1) < safe.segments().len() || entry.kind == EntryKind::Dir;
+                let mut created_dir = false;
                 if n == 0 {
-                    path.push(rename_top(seg));
+                    let current_top = top_slot
+                        .and_then(|slot| renames.get(slot))
+                        .map_or_else(|| seg.clone(), |(_, to)| to.clone());
+                    path.push(&current_top);
+                    check_beneath(&canonical_dir, &path)?;
+                    if needs_dir {
+                        if stop_prep.is_stopped() {
+                            return Ok(PrepareOutcome::Stopped);
+                        }
+                        if let Some(slot) = top_slot {
+                            if !claimed_top_dirs.contains(&slot) {
+                                let orig_top = renames
+                                    .get(slot)
+                                    .map_or_else(|| seg.clone(), |(from, _)| from.clone());
+                                let mut attempt_name = current_top;
+                                let mut claimed = false;
+                                for _ in 0..10_000 {
+                                    if stop_prep.is_stopped() {
+                                        return Ok(PrepareOutcome::Stopped);
+                                    }
+                                    path = canonical_dir.join(&attempt_name);
+                                    check_beneath(&canonical_dir, &path)?;
+                                    let create_res = {
+                                        let mut st = state_prep.lock();
+                                        if st.abandoned {
+                                            return Ok(PrepareOutcome::Stopped);
+                                        }
+                                        let res = create_dir_owned(&path);
+                                        if let Ok(ref rec) = res {
+                                            st.dirs.push(rec.clone());
+                                        }
+                                        res
+                                    };
+                                    match create_res {
+                                        Ok(_) => {
+                                            claimed_top_dirs.insert(slot);
+                                            created_dir = true;
+                                            claimed = true;
+                                            break;
+                                        }
+                                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                                            taken.insert(attempt_name.to_lowercase());
+                                            let next =
+                                                free_name(&canonical_dir, &orig_top, &taken)?;
+                                            taken.insert(next.to_lowercase());
+                                            if let Some(entry_rename) = renames.get_mut(slot) {
+                                                entry_rename.1 = next.clone();
+                                            }
+                                            attempt_name = next;
+                                        }
+                                        Err(e) => return Err(Error::Io(e)),
+                                    }
+                                }
+                                if !claimed {
+                                    return Err(Error::Io(std::io::Error::other("no free name")));
+                                }
+                            } else {
+                                // Already created by this receive: verify it is still a real directory.
+                                let meta = std::fs::symlink_metadata(&path)?;
+                                if !meta.file_type().is_dir() {
+                                    return Err(Error::Io(std::io::Error::other(format!(
+                                        "{} exists and is not a directory",
+                                        path.display()
+                                    ))));
+                                }
+                            }
+                        } else {
+                            let mut st = state_prep.lock();
+                            if st.abandoned {
+                                return Ok(PrepareOutcome::Stopped);
+                            }
+                            let rec = create_dir_owned(&path)?;
+                            st.dirs.push(rec);
+                            created_dir = true;
+                        }
+                    }
                 } else {
                     path.push(seg);
-                }
-                check_beneath(&canonical_dir, &path)?;
-                if n.saturating_add(1) < safe.segments().len() || entry.kind == EntryKind::Dir {
-                    if stop_prep.is_stopped() {
-                        return Ok(PrepareOutcome::Stopped);
-                    }
-                    let created_dir = {
+                    check_beneath(&canonical_dir, &path)?;
+                    if needs_dir {
+                        if stop_prep.is_stopped() {
+                            return Ok(PrepareOutcome::Stopped);
+                        }
                         let mut st = state_prep.lock();
                         if st.abandoned {
                             return Ok(PrepareOutcome::Stopped);
                         }
-                        let created = make_dir(&path)?;
-                        if created {
-                            st.dirs.push(path.clone());
+                        if let Some(rec) = make_dir_owned(&path)? {
+                            st.dirs.push(rec);
+                            created_dir = true;
                         }
-                        created
-                    };
-                    if created_dir {
-                        on_dir(&path);
-                        if let Some(ref hook) = pre_publish {
-                            hook(&path).map_err(Error::Io)?;
-                        }
+                    }
+                }
+                if created_dir {
+                    if stop_prep.is_stopped() {
+                        return Ok(PrepareOutcome::Stopped);
+                    }
+                    on_dir(&path);
+                    if let Some(ref hook) = pre_publish {
                         if stop_prep.is_stopped() {
                             return Ok(PrepareOutcome::Stopped);
                         }
+                        hook(&path).map_err(Error::Io)?;
+                    }
+                    if stop_prep.is_stopped() {
+                        return Ok(PrepareOutcome::Stopped);
                     }
                 }
             }
@@ -3334,6 +3589,7 @@ where
         .lock()
         .dirs
         .iter()
+        .map(|rec| &rec.path)
         .filter(|dir| dir.parent() == Some(canonical_dir.as_path()))
         .cloned()
         .collect();
@@ -3357,27 +3613,32 @@ where
         }
     }
     if !failed_dir_roots.is_empty() {
-        let dirs_to_remove: Vec<PathBuf> = state
-            .lock()
-            .dirs
-            .iter()
-            .filter(|dir| {
-                dir.strip_prefix(&canonical_dir)
+        let dirs_to_remove: Vec<DirRecord> = {
+            let mut st = state.lock();
+            let mut remove = Vec::new();
+            let mut keep = Vec::new();
+            for rec in st.dirs.drain(..) {
+                let matches = rec
+                    .path
+                    .strip_prefix(&canonical_dir)
                     .ok()
                     .and_then(|rel| rel.components().next())
                     .and_then(|c| match c {
                         std::path::Component::Normal(name) => Some(name),
                         _ => None,
                     })
-                    .is_some_and(|name| failed_dir_roots.contains(name))
-            })
-            .cloned()
-            .collect();
+                    .is_some_and(|name| failed_dir_roots.contains(name));
+                if matches {
+                    remove.push(rec);
+                } else {
+                    keep.push(rec);
+                }
+            }
+            st.dirs = keep;
+            remove
+        };
         if !dirs_to_remove.is_empty() {
-            let _ = tokio::task::spawn_blocking(move || {
-                remove_created_dirs(&dirs_to_remove);
-            })
-            .await;
+            let _ = spawn_prune_dirs(stop, dirs_to_remove, remove_created_dirs).await;
         }
     }
     cleanup.keep = true;
@@ -3481,21 +3742,63 @@ fn is_transient_rmdir_error(err: &std::io::Error) -> bool {
     is_transient_rmdir_parts(err.kind(), err.raw_os_error(), cfg!(windows))
 }
 
+fn spawn_prune_dirs<R>(
+    stop: &Stop,
+    dirs_to_remove: Vec<DirRecord>,
+    remove_fn: R,
+) -> tokio::task::JoinHandle<()>
+where
+    R: FnOnce(&[DirRecord]) -> Vec<DirRecord> + Send + 'static,
+{
+    let cleanup_guard = stop.begin_cleanup();
+    let dirs_slot = stop.register_cleanup_slot();
+    tokio::task::spawn_blocking(move || {
+        let _cleanup = cleanup_guard;
+        let failed = remove_fn(&dirs_to_remove);
+        if !failed.is_empty() {
+            dirs_slot.set(0, failed.len());
+        }
+    })
+}
+
+fn remove_owned_dir(rec: &DirRecord) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(&rec.path)?;
+    if !meta.file_type().is_dir() {
+        return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+    }
+    #[cfg(unix)]
+    if let Some(expected) = rec.id
+        && (meta.dev(), meta.ino()) != expected
+    {
+        return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+    }
+    std::fs::remove_dir(&rec.path)
+}
+
 /// Remove `dirs` deepest-first, retrying briefly on transient Windows
 /// delete-pending / sharing errors within `RMDIR_RETRY_BUDGET` while skipping
 /// ancestors of directories that remained non-empty and never panicking (#92).
-fn remove_created_dirs_with_retry<R, S>(dirs: &[PathBuf], mut rmdir: R, mut sleep: S)
+///
+/// Returns only records whose removal failed with a non-`NotFound` error (or
+/// ancestors kept because a child failed), preserving parent-before-child order.
+fn remove_dir_records_with_retry<R, S>(
+    dirs: &[DirRecord],
+    mut rmdir: R,
+    mut sleep: S,
+) -> Vec<DirRecord>
 where
-    R: FnMut(&Path) -> std::io::Result<()>,
+    R: FnMut(&DirRecord) -> std::io::Result<()>,
     S: FnMut(Duration),
 {
     let mut budget = RMDIR_RETRY_BUDGET;
     let mut kept: HashSet<&Path> = HashSet::new();
+    let mut failed: Vec<DirRecord> = Vec::new();
     for dir in dirs.iter().rev() {
-        if kept.contains(dir.as_path()) {
-            if let Some(parent) = dir.parent() {
+        if kept.contains(dir.path.as_path()) {
+            if let Some(parent) = dir.path.parent() {
                 kept.insert(parent);
             }
+            failed.push(dir.clone());
             continue;
         }
         let mut delays = FS_RETRY_DELAYS.iter().copied();
@@ -3515,14 +3818,40 @@ where
                 Err(_) => break false,
             }
         };
-        if !removed && let Some(parent) = dir.parent() {
-            kept.insert(parent);
+        if !removed {
+            if let Some(parent) = dir.path.parent() {
+                kept.insert(parent);
+            }
+            failed.push(dir.clone());
         }
     }
+    failed.reverse();
+    failed
 }
 
-fn remove_created_dirs(dirs: &[PathBuf]) {
-    remove_created_dirs_with_retry(dirs, |d| std::fs::remove_dir(d), std::thread::sleep);
+#[cfg(test)]
+fn remove_created_dirs_with_retry<R, S>(dirs: &[PathBuf], mut rmdir: R, sleep: S) -> Vec<PathBuf>
+where
+    R: FnMut(&Path) -> std::io::Result<()>,
+    S: FnMut(Duration),
+{
+    let records: Vec<DirRecord> = dirs
+        .iter()
+        .cloned()
+        .map(|path| DirRecord {
+            path,
+            #[cfg(unix)]
+            id: None,
+        })
+        .collect();
+    remove_dir_records_with_retry(&records, |rec| rmdir(&rec.path), sleep)
+        .into_iter()
+        .map(|rec| rec.path)
+        .collect()
+}
+
+fn remove_created_dirs(dirs: &[DirRecord]) -> Vec<DirRecord> {
+    remove_dir_records_with_retry(dirs, remove_owned_dir, std::thread::sleep)
 }
 
 #[cfg(test)]
@@ -5767,7 +6096,11 @@ mod tests {
             let kept_file = non_empty.join("placed.txt");
             std::fs::write(&kept_file, b"ok").unwrap();
             let state = Arc::new(ReceiveShared::default());
-            state.lock().dirs = vec![non_empty.clone(), empty_parent.clone(), empty_child.clone()];
+            state.lock().dirs = vec![
+                DirRecord::from_path(non_empty.clone()),
+                DirRecord::from_path(empty_parent.clone()),
+                DirRecord::from_path(empty_child.clone()),
+            ];
             let created = ReceiveCleanup::new(state);
             drop(created);
             assert!(!empty_child.exists());
@@ -5775,6 +6108,180 @@ mod tests {
             assert!(non_empty.exists());
             assert!(kept_file.exists());
         }
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn placement_fallback_never_clobbers_and_rejects_permission_denied() {
+        let base = temp_test_dir("place-fallback");
+
+        // `Unsupported` falls back to atomic `create_new` copy and never overwrites an existing file.
+        let existing = base.join("doc.txt");
+        let tmp_unsupported = base.join(".tmp-unsupported");
+        std::fs::write(&existing, b"keep-existing").unwrap();
+        std::fs::write(&tmp_unsupported, b"new-content").unwrap();
+        let placed = place_no_clobber_with(&tmp_unsupported, &base, "doc.txt", |_, _| {
+            Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+        })
+        .unwrap();
+        assert_eq!(placed, base.join("doc (2).txt"));
+        assert_eq!(std::fs::read(&existing).unwrap(), b"keep-existing");
+        assert_eq!(std::fs::read(&placed).unwrap(), b"new-content");
+        assert!(!tmp_unsupported.exists());
+
+        // `CrossesDevices` also uses atomic `create_new` copy without clobbering.
+        let tmp_exdev = base.join(".tmp-exdev");
+        std::fs::write(&tmp_exdev, b"exdev-content").unwrap();
+        let placed_exdev = place_no_clobber_with(&tmp_exdev, &base, "doc.txt", |_, _| {
+            Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices))
+        })
+        .unwrap();
+        assert_eq!(placed_exdev, base.join("doc (3).txt"));
+        assert_eq!(std::fs::read(&placed_exdev).unwrap(), b"exdev-content");
+        assert!(!tmp_exdev.exists());
+
+        // `PermissionDenied` fails closed without falling back or removing `tmp`.
+        let tmp_denied = base.join(".tmp-denied");
+        std::fs::write(&tmp_denied, b"denied-content").unwrap();
+        let err = place_no_clobber_with(&tmp_denied, &base, "denied.txt", |_, _| {
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+        })
+        .unwrap_err();
+        assert!(matches!(err, Error::Io(e) if e.kind() == std::io::ErrorKind::PermissionDenied));
+        assert!(!base.join("denied.txt").exists());
+        assert!(tmp_denied.exists());
+
+        // Atomic fallback skips a candidate created right before `copy_no_clobber`.
+        let raced = base.join("raced.txt");
+        let tmp_raced = base.join(".tmp-raced");
+        std::fs::write(&tmp_raced, b"incoming").unwrap();
+        let mut injected = false;
+        let placed_raced = place_no_clobber_with(&tmp_raced, &base, "raced.txt", |_, dst| {
+            if !injected {
+                injected = true;
+                std::fs::write(dst, b"concurrent-winner").unwrap();
+            }
+            Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+        })
+        .unwrap();
+        assert_eq!(placed_raced, base.join("raced (2).txt"));
+        assert_eq!(std::fs::read(&raced).unwrap(), b"concurrent-winner");
+        assert_eq!(std::fs::read(&placed_raced).unwrap(), b"incoming");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn deferred_cleanup_never_readopts_or_removes_replacement_entries() {
+        let base = temp_test_dir("deferred-ownership");
+
+        // (a) `remove_created_dirs_with_retry` returns only non-`NotFound` failed records
+        // even if a replacement directory appears at the pathname after `Ok(())`/`NotFound`.
+        let gone_dir = base.join("recreated-after-ok");
+        let failed_dir = base.join("still-failed");
+        let dirs = vec![gone_dir.clone(), failed_dir.clone()];
+        let remaining = remove_created_dirs_with_retry(
+            &dirs,
+            |d| {
+                if d == gone_dir {
+                    std::fs::create_dir(&gone_dir).unwrap();
+                    Ok(())
+                } else {
+                    Err(std::io::Error::from(std::io::ErrorKind::ReadOnlyFilesystem))
+                }
+            },
+            |_| {},
+        );
+        assert_eq!(remaining, vec![failed_dir]);
+        assert!(gone_dir.is_dir());
+
+        // (b) On `clean_now()`, a path replaced by another receive's directory
+        // (moved aside or swapped while the old inode is still live) must never
+        // be removed on retry because its Unix `(dev, ino)` differs.
+        #[cfg(unix)]
+        {
+            let dir_a = base.join("shared-name");
+            let dir_a_moved = base.join("shared-name-old");
+            let rec_a = create_dir_owned(&dir_a).unwrap();
+            std::fs::rename(&dir_a, &dir_a_moved).unwrap();
+            // Simulate Receive B creating a brand-new empty directory at the same path.
+            let rec_b = create_dir_owned(&dir_a).unwrap();
+            assert_ne!(rec_a.id, rec_b.id);
+
+            let stop = Stop::new();
+            let slot = stop.register_cleanup_slot();
+            let mut state = ReceiveState {
+                cleanup_slot: Some(slot),
+                dirs: vec![rec_a],
+                ..ReceiveState::default()
+            };
+            state.clean_now();
+            assert!(state.dirs.is_empty());
+            assert!(
+                dir_a.is_dir(),
+                "replacement directory owned by Receive B must survive"
+            );
+            assert!(stop.cleanup_outcome().is_clean());
+
+            // Same protection applies to staged `.part` files replaced at the same path.
+            let part_path = base.join(".totaldrop-0123456789abcdef.part");
+            let part_moved = base.join(".totaldrop-old-holder.part");
+            std::fs::write(&part_path, b"receive-a").unwrap();
+            let id_a = file_id(&std::fs::symlink_metadata(&part_path).unwrap());
+            std::fs::rename(&part_path, &part_moved).unwrap();
+            std::fs::write(&part_path, b"receive-b").unwrap();
+            let id_b = file_id(&std::fs::symlink_metadata(&part_path).unwrap());
+            assert_ne!(id_a, id_b);
+            state.parts.insert(part_path.clone(), Some(id_a));
+            state.clean_now();
+            assert!(state.parts.is_empty());
+            assert_eq!(std::fs::read(&part_path).unwrap(), b"receive-b");
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn prune_dirs_worker_blocks_stop_wait_cleanup_until_complete() {
+        let base = temp_test_dir("prune-barrier");
+        let dir = base.join("failed-root");
+        let rec = create_dir_owned(&dir).unwrap();
+        let stop = Stop::new();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let finished_flag = Arc::clone(&finished);
+
+        // Simulate `accept` aborting right after spawning by dropping the JoinHandle.
+        let handle = spawn_prune_dirs(&stop, vec![rec], move |records| {
+            let _ = started_tx.send(());
+            let _ = release_rx.blocking_recv();
+            let remaining = remove_created_dirs(records);
+            finished_flag.store(true, Ordering::SeqCst);
+            remaining
+        });
+        drop(handle);
+
+        tokio::time::timeout(Duration::from_secs(2), started_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(80), stop.wait_cleanup())
+                .await
+                .is_err(),
+            "Stop::wait_cleanup must not return while prune_dirs worker is running"
+        );
+        assert!(!finished.load(Ordering::SeqCst));
+
+        let _ = release_tx.send(());
+        let outcome = tokio::time::timeout(Duration::from_secs(2), stop.wait_cleanup_outcome())
+            .await
+            .unwrap();
+        assert!(finished.load(Ordering::SeqCst));
+        assert!(outcome.is_clean());
+        assert!(!dir.exists());
 
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -6994,7 +7501,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn placed_includes_raced_preexisting_top_level_dir_with_ok_files() {
+    async fn raced_preexisting_top_level_dir_is_not_merged_into() {
         let (sender, receiver) =
             crate::transport::testing::over_slow_relay(Duration::from_millis(1)).await;
         let (schan, mut rchan, skeys, scert) = secure_pair(&sender, &receiver).await;
@@ -7072,10 +7579,14 @@ mod tests {
         assert_eq!((report.files_ok, report.files_failed), (1, 0));
         assert_eq!(
             report.placed,
-            vec![dest.join("FirstDir"), dest.join("RacedRoot")]
+            vec![dest.join("FirstDir"), dest.join("RacedRoot (2)")]
         );
-        assert!(real_dest.join("RacedRoot").join("ok.txt").is_file());
-        assert!(real_dest.join("RacedRoot").join("empty_sub").is_dir());
+        // The pre-existing raced directory must never be merged into.
+        assert!(real_dest.join("RacedRoot").is_dir());
+        assert!(!real_dest.join("RacedRoot").join("ok.txt").exists());
+        assert!(!real_dest.join("RacedRoot").join("empty_sub").exists());
+        assert!(real_dest.join("RacedRoot (2)").join("ok.txt").is_file());
+        assert!(real_dest.join("RacedRoot (2)").join("empty_sub").is_dir());
     }
 
     #[tokio::test]

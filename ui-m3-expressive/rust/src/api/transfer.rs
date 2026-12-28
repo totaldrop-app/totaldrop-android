@@ -463,13 +463,60 @@ pub fn max_text_bytes() -> i64 {
     b(totaldrop_core::MAX_TEXT)
 }
 
+/// Bounded time the bridge keeps the event stream and Android keep-alive alive
+/// while registered teardown work finishes.
+const TEARDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Maximum byte length accepted by [`normalize_code`] before scanning.
+const MAX_NORMALIZE_CODE_BYTES: usize = 4096;
+
+fn take_once<T>(slot: &Mutex<Option<T>>, already_msg: &str) -> Result<T, TransferError> {
+    let mut guard = slot
+        .lock()
+        .map_err(|_| TransferError::other("internal state lock failed"))?;
+    guard
+        .take()
+        .ok_or_else(|| TransferError::other(already_msg))
+}
+
+async fn await_teardown_detail(stop: &Stop) -> Option<String> {
+    match tokio::time::timeout(TEARDOWN_GRACE, stop.wait_cleanup_outcome()).await {
+        Ok(outcome) if outcome.is_clean() => None,
+        Ok(outcome) => Some(format!(
+            "cleanup incomplete: {} partial file(s), {} empty folder(s) pending",
+            outcome.pending_parts, outcome.pending_dirs
+        )),
+        Err(_) => {
+            let outcome = stop.cleanup_outcome();
+            Some(format!(
+                "cleanup still finishing after {}s ({} partial file(s), {} empty folder(s) pending)",
+                TEARDOWN_GRACE.as_secs(),
+                outcome.pending_parts,
+                outcome.pending_dirs
+            ))
+        }
+    }
+}
+
+fn append_detail(mut err: TransferError, note: Option<String>) -> TransferError {
+    if let Some(note) = note {
+        if err.detail.is_empty() {
+            err.detail = note;
+        } else {
+            err.detail.push_str("; ");
+            err.detail.push_str(&note);
+        }
+    }
+    err
+}
+
 /// Wait for the receiver and send, until `stopper` is stopped. Events end
 /// with `Finished` or `Failed`.
 pub async fn run_send(session: &SendSession, stopper: &Stopper, sink: StreamSink<TransferEvent>) {
     let sink: Sink = Arc::new(Mutex::new(sink));
-    let prepared = session.inner.lock().ok().and_then(|mut g| g.take());
-    let Some(mut prepared) = prepared else {
-        return finish(&sink, Err(TransferError::other("this send already ran")));
+    let mut prepared = match take_once(&session.inner, "this send already ran") {
+        Ok(p) => p,
+        Err(e) => return finish(&sink, Err(e)),
     };
     // Refresh the active gateway right when the send begins, in case the
     // network changed while large files were being hashed (#406).
@@ -477,10 +524,10 @@ pub async fn run_send(session: &SendSession, stopper: &Stopper, sink: StreamSink
     let events = core_events(sink.clone());
     let stop = stopper.stop.clone();
     let result = on_runtime(async move {
-        let r = prepared
-            .run_with(events, stop)
-            .await
-            .map_err(TransferError::on_send)?;
+        let teardown_stop = stop.clone();
+        let res = prepared.run_with(events, stop).await;
+        let cleanup_note = await_teardown_detail(&teardown_stop).await;
+        let r = res.map_err(|e| append_detail(TransferError::on_send(e), cleanup_note))?;
         Ok(TransferSummary {
             files_ok: n(r.files_ok),
             files_failed: n(r.files_failed),
@@ -600,20 +647,22 @@ pub async fn accept_offer(
     sink: StreamSink<TransferEvent>,
 ) {
     let sink: Sink = Arc::new(Mutex::new(sink));
-    let incoming = offer.inner.lock().ok().and_then(|mut g| g.take());
-    let Some(incoming) = incoming else {
-        return finish(
-            &sink,
-            Err(TransferError::other("this offer was already answered")),
-        );
+    let incoming = match take_once(&offer.inner, "this offer was already answered") {
+        Ok(i) => i,
+        Err(e) => return finish(&sink, Err(e)),
     };
     let events = core_events(sink.clone());
     let stop = stopper.stop.clone();
     let result = on_runtime(async move {
         let dest = PathBuf::from(destination);
-        std::fs::create_dir_all(&dest)
+        let dest_for_mkdir = dest.clone();
+        tokio::task::spawn_blocking(move || std::fs::create_dir_all(&dest_for_mkdir))
+            .await
+            .map_err(|_| TransferError::other("internal task failed"))?
             .map_err(|e| TransferError::from(totaldrop_core::Error::Io(e)))?;
-        let r = incoming.accept_with(&dest, events, &stop).await?;
+        let res = incoming.accept_with(&dest, events, &stop).await;
+        let cleanup_note = await_teardown_detail(&stop).await;
+        let r = res.map_err(|e| append_detail(TransferError::from(e), cleanup_note))?;
         Ok(TransferSummary {
             files_ok: n(r.files_ok),
             files_failed: n(r.files_failed),
@@ -632,12 +681,9 @@ pub async fn accept_offer(
 /// ([`ErrorKind::TextDamaged`]) and is not passed on.
 pub async fn accept_text(offer: &Offer, stopper: &Stopper, sink: StreamSink<TransferEvent>) {
     let sink: Sink = Arc::new(Mutex::new(sink));
-    let incoming = offer.inner.lock().ok().and_then(|mut g| g.take());
-    let Some(incoming) = incoming else {
-        return finish(
-            &sink,
-            Err(TransferError::other("this offer was already answered")),
-        );
+    let incoming = match take_once(&offer.inner, "this offer was already answered") {
+        Ok(i) => i,
+        Err(e) => return finish(&sink, Err(e)),
     };
     let stop = stopper.stop.clone();
     let result = on_runtime(async move {
@@ -667,12 +713,7 @@ fn text_summary(text: Option<String>, bytes: u64) -> Result<TransferSummary, Tra
 
 /// Decline the offer.
 pub async fn decline_offer(offer: &Offer) -> Result<(), TransferError> {
-    let incoming = offer
-        .inner
-        .lock()
-        .ok()
-        .and_then(|mut g| g.take())
-        .ok_or_else(|| TransferError::other("this offer was already answered"))?;
+    let incoming = take_once(&offer.inner, "this offer was already answered")?;
     on_runtime(async move { Ok(incoming.decline().await?) }).await
 }
 
@@ -680,9 +721,13 @@ pub async fn decline_offer(offer: &Offer) -> Result<(), TransferError> {
 /// (`7-harbor-rocket`): any letter case, spaces or hyphens, invisible format
 /// characters dropped, and found inside a whole share message, as a
 /// long-press paste puts it in the field ([`totaldrop_proto::TransferCode::find`]).
-/// Returns `None` if there is no code, so the UI can say so before connecting.
+/// Returns `None` if there is no code or if the input exceeds 4 KiB, so the UI
+/// can say so before connecting.
 #[frb(sync)]
 pub fn normalize_code(input: String) -> Option<String> {
+    if input.len() > MAX_NORMALIZE_CODE_BYTES {
+        return None;
+    }
     totaldrop_proto::TransferCode::find(&input).map(|c| c.to_string())
 }
 
@@ -1058,5 +1103,42 @@ mod tests {
             limit: 2 * 1024 * 1024 * 1024,
         });
         assert_eq!(err.kind, ErrorKind::RelayLimitExceeded);
+    }
+
+    #[test]
+    fn normalize_code_rejects_oversized_input() {
+        let mut oversized = "x".repeat(MAX_NORMALIZE_CODE_BYTES);
+        oversized.push_str(" 7-abandon-ability");
+        assert_eq!(normalize_code(oversized), None);
+    }
+
+    #[test]
+    fn take_once_distinguishes_poisoned_mutex_from_already_used() {
+        let used: Mutex<Option<u8>> = Mutex::new(None);
+        let err = take_once(&used, "already used").unwrap_err();
+        assert_eq!(err.detail, "already used");
+
+        let poisoned = Arc::new(Mutex::new(Some(1u8)));
+        let poisoned_clone = Arc::clone(&poisoned);
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoned_clone.lock().unwrap();
+            panic!("poison slot");
+        })
+        .join();
+        let err = take_once(&poisoned, "already used").unwrap_err();
+        assert_eq!(err.detail, "internal state lock failed");
+    }
+
+    #[test]
+    fn await_teardown_detail_appends_without_changing_kind() {
+        let err = append_detail(
+            TransferError::from(totaldrop_core::Error::Stopped),
+            Some("cleanup incomplete: 1 partial file(s), 2 empty folder(s) pending".to_owned()),
+        );
+        assert_eq!(err.kind, ErrorKind::Stopped);
+        assert!(
+            err.detail
+                .contains("1 partial file(s), 2 empty folder(s) pending")
+        );
     }
 }

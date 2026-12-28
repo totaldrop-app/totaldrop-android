@@ -221,9 +221,17 @@ impl ResetTokens {
         else {
             return false;
         };
-        self.issued
-            .lock()
-            .is_ok_and(|issued| issued.iter().any(|t| t == &tail))
+        self.issued.lock().is_ok_and(|issued| {
+            let mut matched = 0u8;
+            for t in issued.iter() {
+                let mut diff = 0u8;
+                for (x, y) in t.iter().zip(tail.iter()) {
+                    diff |= std::hint::black_box(x ^ y);
+                }
+                matched |= u8::from(std::hint::black_box(diff) == 0);
+            }
+            matched != 0
+        })
     }
 }
 
