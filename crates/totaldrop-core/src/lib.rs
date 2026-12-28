@@ -487,16 +487,90 @@ fn check_post_connect_relay_limit(
     Ok(())
 }
 
+type ScanOutput = Result<(Vec<transfer::SourceEntry>, usize)>;
+
+struct ScanCleanupGuard {
+    stop: Stop,
+    handle: Option<tokio::task::JoinHandle<ScanOutput>>,
+}
+
+impl ScanCleanupGuard {
+    async fn finish(&mut self) -> ScanOutput {
+        let Some(handle) = self.handle.as_mut() else {
+            return Err(Error::Protocol("scan task failed"));
+        };
+        let result = handle.await;
+        self.handle = None;
+        result.map_err(|_| Error::Protocol("scan task failed"))?
+    }
+}
+
+impl Drop for ScanCleanupGuard {
+    fn drop(&mut self) {
+        if self.handle.take().is_some() {
+            self.stop.stop();
+        }
+    }
+}
+
 impl PreparedSend {
     /// Scan and hash `paths`, reserve a nameplate and make a code.
     pub async fn new(opts: &SendOptions, paths: Vec<PathBuf>) -> Result<Self> {
-        let (entries, skipped) = tokio::task::spawn_blocking(move || transfer::scan(&paths))
-            .await
-            .map_err(|_| Error::Protocol("scan task failed"))??;
+        Self::new_with(opts, paths, &Stop::new()).await
+    }
+
+    /// Like [`PreparedSend::new`], honoring `stop` while scanning files and
+    /// claiming a mailbox.
+    ///
+    /// Scanning runs on a blocking worker and is awaited until it exits rather
+    /// than detached; a cleanup guard is held for [`Stop::wait_cleanup`] for
+    /// the lifetime of the scan.
+    ///
+    /// Dropping or aborting this future during the scan calls [`Stop::stop`] on
+    /// `stop`, which is final (that `Stop` handle cannot be reused for a retry).
+    /// After a stop, both `new_with` and [`Stop::wait_cleanup`] wait without a
+    /// limit if a filesystem read hangs; callers should apply their own timeout
+    /// (`wait_cleanup` is cancel-safe and may be called again).
+    pub async fn new_with(opts: &SendOptions, paths: Vec<PathBuf>, stop: &Stop) -> Result<Self> {
+        Self::prepare_with_scan(opts, stop, move |scan_stop| {
+            transfer::scan_with(&paths, &scan_stop)
+        })
+        .await
+    }
+
+    async fn prepare_with_scan<F>(opts: &SendOptions, stop: &Stop, scan_fn: F) -> Result<Self>
+    where
+        F: FnOnce(Stop) -> ScanOutput + Send + 'static,
+    {
+        if stop.is_stopped() {
+            return Err(Error::Stopped);
+        }
+        let cleanup_guard = stop.begin_cleanup();
+        let scan_stop = stop.clone();
+        let mut guard = ScanCleanupGuard {
+            stop: stop.clone(),
+            handle: Some(tokio::task::spawn_blocking(move || {
+                let _cleanup = cleanup_guard;
+                scan_fn(scan_stop)
+            })),
+        };
+        let scanned = guard.finish().await;
+        if stop.is_stopped() {
+            return Err(Error::Stopped);
+        }
+        let (entries, skipped) = scanned?;
         if opts.paths.relay_only {
             check_hosted_relay_limit(&entries, &opts.paths)?;
         }
-        Self::ready(opts, entries, skipped, false).await
+        let prepared = tokio::select! {
+            biased;
+            () = stop.stopped() => return Err(Error::Stopped),
+            res = Self::ready(opts, entries, skipped, false) => res?,
+        };
+        if stop.is_stopped() {
+            return Err(Error::Stopped);
+        }
+        Ok(prepared)
     }
 
     /// Like [`PreparedSend::new`], for a text (#313): the receiver shows it
@@ -698,6 +772,13 @@ const POST_DRAIN_WAIT: Duration = Duration::from_millis(500);
 /// held open for the full 3 seconds (#555).
 const STOP_LINGER: Duration = Duration::from_secs(3);
 
+/// Wait up to `idle_wait` for `endpoint` to finish closing, unless the peer
+/// already closed the connection (`drained`): then the endpoint is only in
+/// QUIC's passive `3 * PTO` draining state and needs no outgoing packet,
+/// whereas when `drained` is `false` the endpoint and relay link must stay
+/// alive to transmit `CONNECTION_CLOSE` (#359, #512, #675). When `fallback`
+/// armed post-close replay, hand `(endpoint, link)` to a background linger
+/// task instead of delaying the caller.
 async fn linger_or_wait(
     endpoint: quinn::Endpoint,
     link: Standby,
@@ -1006,18 +1087,6 @@ fn close_wait_limit<T>(report: &Result<T>, normal: Duration) -> Duration {
         STOP_CLOSE_WAIT
     } else {
         normal
-    }
-}
-
-/// Wait up to `limit` for `endpoint` to finish closing, unless the peer
-/// already closed the connection (`drained`): then the endpoint is only in
-/// QUIC's passive `3 * PTO` draining state and needs no outgoing packet,
-/// whereas when `drained` is `false` the endpoint and relay link must stay
-/// alive to transmit `CONNECTION_CLOSE` (#359, #512).
-#[cfg(test)]
-async fn finish_endpoint(endpoint: quinn::Endpoint, drained: bool, limit: Duration) {
-    if !drained {
-        let _ = tokio::time::timeout(limit, endpoint.wait_idle()).await;
     }
 }
 
@@ -1567,17 +1636,18 @@ mod tests {
         ));
     }
 
-    async fn delayed_endpoints(
-        one_way: Duration,
-    ) -> (
-        quinn::Endpoint,
-        quinn::Connection,
-        secure::SecureChannel,
-        quinn::Endpoint,
-        quinn::Connection,
-        secure::SecureChannel,
-        std::sync::Arc<std::sync::atomic::AtomicBool>,
-    ) {
+    struct DelayedEndpoints {
+        sender_ep: quinn::Endpoint,
+        sender_fb: path::Fallback,
+        sconn: quinn::Connection,
+        schan: secure::SecureChannel,
+        receiver_ep: quinn::Endpoint,
+        rconn: quinn::Connection,
+        rchan: secure::SecureChannel,
+        silent: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    async fn delayed_endpoints(one_way: Duration) -> DelayedEndpoints {
         use std::net::{SocketAddr, UdpSocket};
         use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -1588,7 +1658,7 @@ mod tests {
         );
         let sa = UdpSocket::bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
         let sb = UdpSocket::bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
-        let (sender_ep, pa, _) = transport::endpoint(sa, &ka, &kb.public()).unwrap();
+        let (sender_ep, pa, sender_fb) = transport::endpoint(sa, &ka, &kb.public()).unwrap();
         let (receiver_ep, pb, _) = transport::endpoint(sb, &kb, &ka.public()).unwrap();
         let silent = Arc::new(AtomicBool::new(false));
         let forward = |mut rx: tokio::sync::mpsc::Receiver<Vec<u8>>,
@@ -1656,16 +1726,27 @@ mod tests {
             (conn, chan)
         };
         let ((rconn, rchan), (sconn, schan)) = tokio::join!(recv_side, send_side);
-        (sender_ep, sconn, schan, receiver_ep, rconn, rchan, silent)
+        DelayedEndpoints {
+            sender_ep,
+            sender_fb,
+            sconn,
+            schan,
+            receiver_ep,
+            rconn,
+            rchan,
+            silent,
+        }
     }
 
     /// #359: once the peer acknowledges `cancel` and closes the connection,
-    /// `finish_endpoint` skips QUIC's passive `3 * PTO` draining wait so
+    /// `linger_or_wait` skips QUIC's passive `3 * PTO` draining wait so
     /// stopping ends well within Linux's 1.5 s window-close budget.
     #[tokio::test]
     async fn acknowledged_stop_skips_passive_draining_wait() {
-        let (sender_ep, sconn, mut schan, receiver_ep, rconn, mut rchan, _) =
-            delayed_endpoints(Duration::from_millis(120)).await;
+        let mut d = delayed_endpoints(Duration::from_millis(120)).await;
+        let receiver_ep = d.receiver_ep;
+        let rconn = d.rconn;
+        let mut rchan = d.rchan;
         let peer = tokio::spawn(async move {
             let msg = crate::framing::read_frame(&mut rchan.recv, 64 * 1024)
                 .await
@@ -1680,17 +1761,25 @@ mod tests {
             let _ = tokio::time::timeout(Duration::from_secs(2), receiver_ep.wait_idle()).await;
         });
 
-        let err =
-            transfer::tell_stopped(&sconn, None, &mut schan.sealer, &mut schan.send, [1; 16]).await;
+        let err = transfer::tell_stopped(
+            &d.sconn,
+            None,
+            &mut d.schan.sealer,
+            &mut d.schan.send,
+            [1; 16],
+        )
+        .await;
         assert!(matches!(err, Error::Stopped));
         assert!(
-            transfer::peer_closed(&sconn),
+            transfer::peer_closed(&d.sconn),
             "peer's CONNECTION_CLOSE put sender into passive draining"
         );
         let drain_started = tokio::time::Instant::now();
-        finish_endpoint(
-            sender_ep,
-            transfer::peer_closed(&sconn),
+        linger_or_wait(
+            d.sender_ep,
+            Standby::Nothing,
+            &d.sender_fb,
+            transfer::peer_closed(&d.sconn),
             Duration::from_secs(5),
         )
         .await;
@@ -1703,29 +1792,41 @@ mod tests {
     }
 
     /// #359, #512: when the peer is silent and never sends `CONNECTION_CLOSE`,
-    /// `peer_closed` is `false` (`LocallyClosed`), so `finish_endpoint` keeps
+    /// `peer_closed` is `false` (`LocallyClosed`), so `linger_or_wait` keeps
     /// the endpoint alive for `wait_idle` up to `limit` instead of dropping it
     /// early before `CONNECTION_CLOSE` can leave.
     #[tokio::test]
     async fn silent_peer_keeps_endpoint_waiting_in_closing_state() {
-        let (sender_ep, sconn, mut schan, _receiver_ep, _rconn, _rchan, silent) =
-            delayed_endpoints(Duration::from_millis(120)).await;
-        silent.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut d = delayed_endpoints(Duration::from_millis(120)).await;
+        d.silent.store(true, std::sync::atomic::Ordering::SeqCst);
 
-        let err =
-            transfer::tell_stopped(&sconn, None, &mut schan.sealer, &mut schan.send, [2; 16]).await;
+        let err = transfer::tell_stopped(
+            &d.sconn,
+            None,
+            &mut d.schan.sealer,
+            &mut d.schan.send,
+            [2; 16],
+        )
+        .await;
         assert!(matches!(err, Error::Stopped));
         assert!(
-            !transfer::peer_closed(&sconn),
+            !transfer::peer_closed(&d.sconn),
             "local close after timeout must not look peer-closed"
         );
         let limit = Duration::from_millis(350);
         let wait_started = tokio::time::Instant::now();
-        finish_endpoint(sender_ep, transfer::peer_closed(&sconn), limit).await;
+        linger_or_wait(
+            d.sender_ep,
+            Standby::Nothing,
+            &d.sender_fb,
+            transfer::peer_closed(&d.sconn),
+            limit,
+        )
+        .await;
         let elapsed = wait_started.elapsed();
         assert!(
             elapsed >= Duration::from_millis(300),
-            "finish_endpoint skipped wait_idle early ({elapsed:?}) while actively closing"
+            "linger_or_wait skipped wait_idle early ({elapsed:?}) while actively closing"
         );
     }
 
@@ -1757,18 +1858,25 @@ mod tests {
             STOP_CLOSE_WAIT
         );
 
-        let (sender_ep, sconn, mut schan, _receiver_ep, _rconn, _rchan, silent) =
-            delayed_endpoints(Duration::from_millis(120)).await;
-        silent.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut d = delayed_endpoints(Duration::from_millis(120)).await;
+        d.silent.store(true, std::sync::atomic::Ordering::SeqCst);
 
-        let err =
-            transfer::tell_stopped(&sconn, None, &mut schan.sealer, &mut schan.send, [3; 16]).await;
+        let err = transfer::tell_stopped(
+            &d.sconn,
+            None,
+            &mut d.schan.sealer,
+            &mut d.schan.send,
+            [3; 16],
+        )
+        .await;
         assert!(matches!(err, Error::Stopped));
         let report: Result<()> = Err(err);
         let wait_started = tokio::time::Instant::now();
-        finish_endpoint(
-            sender_ep,
-            transfer::peer_closed(&sconn),
+        linger_or_wait(
+            d.sender_ep,
+            Standby::Nothing,
+            &d.sender_fb,
+            transfer::peer_closed(&d.sconn),
             close_wait_limit(&report, sender_normal),
         )
         .await;
@@ -1781,8 +1889,15 @@ mod tests {
 
     #[tokio::test]
     async fn incoming_offer_closed_is_cancel_safe_and_detects_sender_drop() {
-        let (sender_ep, sconn, mut schan, receiver_ep, rconn, rchan, _silent) =
-            delayed_endpoints(Duration::from_millis(5)).await;
+        let DelayedEndpoints {
+            sender_ep,
+            sconn,
+            mut schan,
+            receiver_ep,
+            rconn,
+            rchan,
+            ..
+        } = delayed_endpoints(Duration::from_millis(5)).await;
         let offer = transfer::VerifiedOffer::empty_for_test();
         let (relay_tx, _relay_rx) = tokio::sync::mpsc::channel(1);
         let fallback = path::Fallback::new(relay_tx);
@@ -1817,5 +1932,281 @@ mod tests {
         );
         drop(sender_ep);
         drop(incoming);
+    }
+
+    #[tokio::test]
+    async fn prepared_send_new_with_returns_stopped_immediately_when_already_stopped() {
+        let stop = Stop::new();
+        stop.stop();
+        let opts = SendOptions::default();
+        let err = PreparedSend::new_with(&opts, vec![PathBuf::from("/nonexistent")], &stop)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, Error::Stopped),
+            "expected Error::Stopped, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn prepared_send_new_with_stops_real_file_scan_mid_chunk() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let file = dir.path().join("real-scan.bin");
+        std::fs::write(&file, vec![0x5Au8; totaldrop_crypto::CHUNK_SIZE + 1024]).unwrap();
+
+        let stop = Stop::new();
+        let hook_stop = stop.clone();
+        let chunks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let hook_chunks = Arc::clone(&chunks);
+        let _hook = transfer::install_scan_chunk_hook(
+            file.clone(),
+            Arc::new(move || {
+                hook_chunks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                hook_stop.stop();
+            }),
+        );
+
+        let err = PreparedSend::new_with(&SendOptions::default(), vec![file], &stop)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, Error::Stopped),
+            "expected Error::Stopped from real PreparedSend::new_with scan, got {err:?}"
+        );
+        assert_eq!(chunks.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn prepared_send_new_with_stops_and_registers_cleanup_barrier_on_abort() {
+        let stop = Stop::new();
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let entered_scan = Arc::clone(&entered);
+        let exited = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let exited_scan = Arc::clone(&exited);
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+
+        let opts = SendOptions::default();
+        let prep_task = tokio::spawn({
+            let stop = stop.clone();
+            async move {
+                PreparedSend::prepare_with_scan(&opts, &stop, move |scan_stop| {
+                    entered_scan.notify_one();
+                    let _ = release_rx.recv();
+                    exited_scan.store(true, std::sync::atomic::Ordering::SeqCst);
+                    if scan_stop.is_stopped() {
+                        Err(Error::Stopped)
+                    } else {
+                        Ok((Vec::new(), 0))
+                    }
+                })
+                .await
+            }
+        });
+
+        tokio::time::timeout(Duration::from_secs(5), entered.notified())
+            .await
+            .unwrap();
+        prep_task.abort();
+        let join_err = prep_task.await.unwrap_err();
+        assert!(join_err.is_cancelled());
+        assert!(stop.is_stopped());
+
+        let mut waiter = tokio::spawn({
+            let stop = stop.clone();
+            async move { stop.wait_cleanup().await }
+        });
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut waiter)
+                .await
+                .is_err(),
+            "wait_cleanup returned while aborted blocking scan task was still active"
+        );
+        let _ = release_tx.send(());
+        tokio::time::timeout(Duration::from_secs(5), waiter)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(exited.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn prepared_send_new_with_stops_and_registers_cleanup_barrier_on_select_drop() {
+        let stop = Stop::new();
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let entered_scan = Arc::clone(&entered);
+        let exited = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let exited_scan = Arc::clone(&exited);
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+
+        let opts = SendOptions::default();
+        let selected_cancel = tokio::select! {
+            _ = PreparedSend::prepare_with_scan(&opts, &stop, move |scan_stop| {
+                entered_scan.notify_one();
+                let _ = release_rx.recv();
+                exited_scan.store(true, std::sync::atomic::Ordering::SeqCst);
+                if scan_stop.is_stopped() {
+                    Err(Error::Stopped)
+                } else {
+                    Ok((Vec::new(), 0))
+                }
+            }) => false,
+            () = entered.notified() => true,
+        };
+        assert!(selected_cancel);
+        assert!(stop.is_stopped());
+
+        let mut waiter = tokio::spawn({
+            let stop = stop.clone();
+            async move { stop.wait_cleanup().await }
+        });
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut waiter)
+                .await
+                .is_err(),
+            "wait_cleanup returned while select!-dropped blocking scan task was still active"
+        );
+        let _ = release_tx.send(());
+        tokio::time::timeout(Duration::from_secs(5), waiter)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(exited.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn prepared_send_new_with_cancels_rendezvous_allocation_promptly_on_stop() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let accepted = Arc::new(tokio::sync::Notify::new());
+        let accepted_task = Arc::clone(&accepted);
+        let accept_task = tokio::spawn(async move {
+            let Ok((_stream, _)) = listener.accept().await else {
+                return;
+            };
+            accepted_task.notify_one();
+            std::future::pending::<()>().await;
+        });
+
+        let stop = Stop::new();
+        let opts = SendOptions {
+            server: format!("ws://{addr}"),
+            ..SendOptions::default()
+        };
+        let prep_task = tokio::spawn({
+            let stop = stop.clone();
+            async move { PreparedSend::prepare_with_scan(&opts, &stop, |_| Ok((Vec::new(), 0))).await }
+        });
+
+        tokio::time::timeout(Duration::from_secs(5), accepted.notified())
+            .await
+            .unwrap();
+        stop.stop();
+
+        let err = tokio::time::timeout(Duration::from_secs(2), prep_task)
+            .await
+            .expect("PreparedSend::new_with must cancel rendezvous wait promptly on Stop")
+            .unwrap()
+            .unwrap_err();
+        assert!(matches!(err, Error::Stopped));
+        accept_task.abort();
+    }
+
+    #[tokio::test]
+    async fn prepared_send_new_with_returns_stopped_over_scan_io_error_after_stop() {
+        let stop = Stop::new();
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let entered_scan = Arc::clone(&entered);
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+
+        let opts = SendOptions::default();
+        let prep_task = tokio::spawn({
+            let stop = stop.clone();
+            async move {
+                PreparedSend::prepare_with_scan(&opts, &stop, move |_| {
+                    entered_scan.notify_one();
+                    let _ = release_rx.recv();
+                    Err(Error::Io(std::io::Error::other("simulated read failure")))
+                })
+                .await
+            }
+        });
+
+        tokio::time::timeout(Duration::from_secs(5), entered.notified())
+            .await
+            .unwrap();
+        stop.stop();
+        let _ = release_tx.send(());
+
+        let err = tokio::time::timeout(Duration::from_secs(5), prep_task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            matches!(err, Error::Stopped),
+            "expected Error::Stopped when Stop fired before scan I/O error returned, got {err:?}"
+        );
+
+        let unstopped = Stop::new();
+        let io_err = PreparedSend::prepare_with_scan(&SendOptions::default(), &unstopped, |_| {
+            Err(Error::Io(std::io::Error::other("simulated read failure")))
+        })
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(io_err, Error::Io(_)),
+            "expected Error::Io without Stop, got {io_err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn prepared_send_new_with_wait_cleanup_waits_for_live_scan_before_drop() {
+        let stop = Stop::new();
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let entered_scan = Arc::clone(&entered);
+        let exited = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let exited_scan = Arc::clone(&exited);
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+
+        let opts = SendOptions::default();
+        let prep_task = tokio::spawn({
+            let stop = stop.clone();
+            async move {
+                PreparedSend::prepare_with_scan(&opts, &stop, move |_| {
+                    entered_scan.notify_one();
+                    let _ = release_rx.recv();
+                    exited_scan.store(true, std::sync::atomic::Ordering::SeqCst);
+                    Err(Error::Stopped)
+                })
+                .await
+            }
+        });
+
+        tokio::time::timeout(Duration::from_secs(5), entered.notified())
+            .await
+            .unwrap();
+        stop.stop();
+        let mut waiter = tokio::spawn({
+            let stop = stop.clone();
+            async move { stop.wait_cleanup().await }
+        });
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut waiter)
+                .await
+                .is_err(),
+            "wait_cleanup returned while live scan worker was still running"
+        );
+        let _ = release_tx.send(());
+        tokio::time::timeout(Duration::from_secs(5), waiter)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(exited.load(std::sync::atomic::Ordering::SeqCst));
+        let err = tokio::time::timeout(Duration::from_secs(5), prep_task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert!(matches!(err, Error::Stopped));
     }
 }
