@@ -568,13 +568,57 @@ class SharedFilesTest {
     }
 
     @Test
-    fun urisOfCapsCollectionAtMaxFiles() {
+    fun urisOfCapsCollectionAtMaxFilesAndPreservesOmittedCount() {
         val huge = List(SharedFiles.MAX_FILES + 250) { "content://media/$it" }
         val intent = FakeIntent(
             action = Intent.ACTION_SEND_MULTIPLE,
             streamUrisProvider = { huge },
+            // Mirroring the exact same URIs in ClipData must not double-count omitted items.
+            clipUrisProvider = { huge },
         )
         assertEquals(SharedFiles.MAX_FILES, SharedFiles.urisOf(intent).size)
+        val extracted = SharedFiles.extractUris(intent)
+        assertEquals(SharedFiles.MAX_FILES, extracted.uris.size)
+        assertEquals(250, extracted.omitted)
+
+        val clipOverflow = FakeIntent(
+            action = Intent.ACTION_SEND_MULTIPLE,
+            streamUrisProvider = { List(SharedFiles.MAX_FILES) { "content://media/$it" } },
+            clipUrisProvider = { listOf("content://media/0", "content://media/extra-1", "content://media/extra-2") },
+        )
+        val clipExtracted = SharedFiles.extractUris(clipOverflow)
+        assertEquals(SharedFiles.MAX_FILES, clipExtracted.uris.size)
+        assertEquals(2, clipExtracted.omitted)
+    }
+
+    @Test
+    fun copyPropagatesExtraSkippedFromCappedExtraction() {
+        val root = Files.createTempDirectory("totaldrop-extra-skipped").toFile()
+        val provider = FakeProvider(
+            onQuery = { _, _ -> "a.txt" to 5L },
+            onOpen = { _, _ -> ByteArrayInputStream("hello".toByteArray()) },
+        )
+        val engine = ShareCopyEngine(root, provider)
+        try {
+            val done = CountDownLatch(1)
+            val result = AtomicReference<SharedFiles.Copied?>(null)
+            engine.copy(
+                id = 1L,
+                uris = listOf("content://ok/a.txt"),
+                extraSkipped = 3,
+            ) { copied ->
+                result.set(copied)
+                done.countDown()
+            }
+            assertTrue(done.await(5, TimeUnit.SECONDS))
+            val copied = result.get()
+            assertNotNull(copied)
+            assertEquals(1, copied?.items?.size)
+            assertEquals(3, copied?.skipped)
+        } finally {
+            engine.shutdown()
+            root.deleteRecursively()
+        }
     }
 
     @Test

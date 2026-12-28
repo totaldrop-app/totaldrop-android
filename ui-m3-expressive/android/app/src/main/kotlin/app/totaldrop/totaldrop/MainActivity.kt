@@ -266,7 +266,7 @@ class MainActivity : FlutterActivity() {
         Launches.take(
             intent = SharedFiles.AndroidIntentSource(intent),
             launches = launches,
-            onSharedUris = { takeSharedUris(it) },
+            onSharedBatch = { takeSharedUris(it.uris, extraSkipped = it.omitted) },
             onMalformed = { e ->
                 android.util.Log.w(
                     "TotalDrop",
@@ -276,13 +276,17 @@ class MainActivity : FlutterActivity() {
         )
     }
 
-    private fun takeSharedUris(uris: List<Uri>, onRelease: (() -> Unit)? = null): Boolean {
+    private fun takeSharedUris(
+        uris: List<Uri>,
+        extraSkipped: Int = 0,
+        onRelease: (() -> Unit)? = null,
+    ): Boolean {
         val id = nextShare.incrementAndGet()
         launches.send(mapOf("id" to id, "screen" to "send", "copying" to true))
         // The read grant lasts while this activity does (or until onRelease),
         // so the copy starts at once, off the main thread.
         return try {
-            copier.copy(id, uris, onRelease = onRelease) { copied ->
+            copier.copy(id, uris, extraSkipped = extraSkipped, onRelease = onRelease) { copied ->
                 val event: Map<String, Any> = if (copied == null) {
                     mapOf("id" to id, "failed" to true)
                 } else {

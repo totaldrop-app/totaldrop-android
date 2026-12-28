@@ -199,4 +199,22 @@ class LaunchesTest {
         assertEquals(1, forgot)
         assertEquals(listOf(listOf("content://media/1")), shared)
     }
+
+    @Test
+    fun takePropagatesOmittedUriCountToOnSharedBatch() {
+        val launches = Launches()
+        val batches = mutableListOf<SharedFiles.ExtractedUris<String>>()
+        val huge = List(SharedFiles.MAX_FILES + 1) { "content://media/$it" }
+        Launches.take(
+            intent = FakeIntent(
+                actionProvider = { Intent.ACTION_SEND_MULTIPLE },
+                streamUrisProvider = { huge },
+            ),
+            launches = launches,
+            onSharedBatch = batches::add,
+        )
+        assertEquals(1, batches.size)
+        assertEquals(SharedFiles.MAX_FILES, batches[0].uris.size)
+        assertEquals(1, batches[0].omitted)
+    }
 }
