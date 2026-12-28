@@ -126,9 +126,11 @@ const LIMITS: Limits = Limits {
     retry_max: RETRY_MAX,
 };
 
-/// Whether `url` names the project's default hosted relay (`relay.totaldrop.app`).
+/// Whether `url` names the project's default hosted relay (`relay.totaldrop.app`),
+/// failing closed on path, query, fragment, encoding, and userinfo variants.
 pub(crate) fn is_hosted_relay(url: &str) -> bool {
-    crate::same_relay(url, DEFAULT_RELAY)
+    crate::relay_host_key(url)
+        .is_some_and(|key| crate::relay_host_key(DEFAULT_RELAY).as_ref() == Some(&key))
 }
 
 fn limits_for_url(url: &str) -> Limits {

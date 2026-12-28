@@ -192,10 +192,13 @@ impl PathOptions {
     }
 }
 
-/// A relay URL in a form two spellings of the same relay share: scheme and
-/// host in lower case (trailing `.` trimmed), the default port filled in,
-/// consecutive `/` collapsed, trailing `/` removed, and query strings rejected.
-fn relay_identity(url: &str) -> Option<(String, String, u16, String)> {
+/// Normalized `(scheme, host, effective_port)` for a relay URL, ignoring path,
+/// query, fragment, percent-encoding, and userinfo so `relay::is_hosted_relay`
+/// fails closed to `HOSTED_LIMITS` on alternate spellings of the hosted host.
+///
+/// Strips at most one trailing DNS root dot; malformed hosts with multiple
+/// trailing dots (`host..`) return `None`.
+pub(crate) fn relay_host_key(url: &str) -> Option<(String, String, u16)> {
     let uri: tokio_tungstenite::tungstenite::http::Uri = url.parse().ok()?;
     let scheme = uri.scheme_str()?.to_ascii_lowercase();
     // A port that is written but not a valid number (`:65536`, `host:`)
@@ -211,13 +214,38 @@ fn relay_identity(url: &str) -> Option<(String, String, u16, String)> {
         (None, "ws") => 80,
         _ => return None,
     };
-    let host = uri.host()?.trim_end_matches('.').to_ascii_lowercase();
-    if host.is_empty() || uri.query().is_some() {
+    let raw_host = uri.host()?;
+    let host = raw_host
+        .strip_suffix('.')
+        .unwrap_or(raw_host)
+        .to_ascii_lowercase();
+    if host.is_empty() || host.ends_with('.') {
         return None;
     }
-    let mut path = String::with_capacity(uri.path().len());
+    Some((scheme, host, port))
+}
+
+/// A relay URL in a form two spellings of the same relay share: scheme and
+/// host in lower case (single trailing `.` trimmed), the default port filled in,
+/// consecutive `/` collapsed, and trailing `/` removed. Rejects userinfo (`@`),
+/// query strings (`?`), fragments (`#`), multi-dot hosts (`..`),
+/// percent-encoded paths (`%`), and dot-segments (`.` / `..`).
+fn relay_identity(url: &str) -> Option<(String, String, u16, String)> {
+    if url.contains('?') || url.contains('#') {
+        return None;
+    }
+    let uri: tokio_tungstenite::tungstenite::http::Uri = url.parse().ok()?;
+    if uri.authority()?.as_str().contains('@') || uri.query().is_some() {
+        return None;
+    }
+    let (scheme, host, port) = relay_host_key(url)?;
+    let raw_path = uri.path();
+    if raw_path.contains('%') {
+        return None;
+    }
+    let mut path = String::with_capacity(raw_path.len());
     let mut prev_slash = false;
-    for ch in uri.path().chars() {
+    for ch in raw_path.chars() {
         if ch == '/' {
             if !prev_slash {
                 path.push('/');
@@ -227,6 +255,9 @@ fn relay_identity(url: &str) -> Option<(String, String, u16, String)> {
             path.push(ch);
             prev_slash = false;
         }
+    }
+    if path.split('/').any(|seg| matches!(seg, "." | "..")) {
+        return None;
     }
     let path = path.trim_end_matches('/').to_owned();
     Some((scheme, host, port, path))
@@ -1604,25 +1635,67 @@ mod tests {
             source: None,
         };
 
-        // Hosted relay identity normalizes case, default port, trailing dot,
-        // duplicate slashes, and trailing slash; query strings are rejected.
+        // Hosted relay limit check matches normalized (scheme, host, port) and
+        // fails closed on query, fragment, dot-segment, percent-encoding,
+        // mixed-case path, and userinfo spellings.
         assert!(relay::is_hosted_relay(relay::DEFAULT_RELAY));
         assert!(relay::is_hosted_relay(
             "WSS://RELAY.TOTALDROP.APP:443/v0/relay/"
         ));
+        assert!(relay::is_hosted_relay("WSS://RELAY.TOTALDROP.APP/v0/relay"));
         assert!(relay::is_hosted_relay(
             "wss://relay.totaldrop.app./v0/relay"
         ));
         assert!(relay::is_hosted_relay(
             "wss://relay.totaldrop.app//v0///relay/"
         ));
-        assert!(!relay::is_hosted_relay(
+        assert!(relay::is_hosted_relay(
             "wss://relay.totaldrop.app/v0/relay?x=1"
         ));
-        assert!(!relay::is_hosted_relay(
+        assert!(relay::is_hosted_relay(
             "wss://relay.totaldrop.app/v0/relay?"
         ));
+        assert!(relay::is_hosted_relay(
+            "wss://relay.totaldrop.app/v0/./relay"
+        ));
+        assert!(relay::is_hosted_relay(
+            "wss://relay.totaldrop.app/v0/x/../relay"
+        ));
+        assert!(relay::is_hosted_relay(
+            "wss://relay.totaldrop.app/v0/%2e%2e/v0/relay"
+        ));
+        assert!(relay::is_hosted_relay("wss://relay.totaldrop.app/V0/RELAY"));
+        assert!(relay::is_hosted_relay(
+            "wss://relay.totaldrop.app/v0/relay#frag"
+        ));
+        assert!(relay::is_hosted_relay(
+            "wss://evil@relay.totaldrop.app/v0/relay"
+        ));
         assert_eq!(relay_identity("wss://./v0/relay"), None);
+        assert_eq!(relay_identity("wss://relay.totaldrop.app../v0/relay"), None);
+        assert_eq!(
+            relay_identity("wss://relay.totaldrop.app/v0/relay?x=1"),
+            None
+        );
+        assert_eq!(relay_identity("wss://relay.totaldrop.app/v0/relay?"), None);
+        assert_eq!(relay_identity("wss://relay.totaldrop.app/v0/./relay"), None);
+        assert_eq!(
+            relay_identity("wss://relay.totaldrop.app/v0/x/../relay"),
+            None
+        );
+        assert_eq!(
+            relay_identity("wss://relay.totaldrop.app/v0/%2e%2e/v0/relay"),
+            None
+        );
+        assert_eq!(
+            relay_identity("wss://relay.totaldrop.app/v0/relay#frag"),
+            None
+        );
+        assert_eq!(
+            relay_identity("wss://evil@relay.totaldrop.app/v0/relay"),
+            None
+        );
+        assert!(!relay::is_hosted_relay("wss://evil.example/v0/relay"));
         assert!(!relay::is_hosted_relay("wss://relay.example.org/v0/relay"));
         assert!(!relay::is_hosted_relay(
             "wss://relay.totaldrop.app:8443/v0/relay"

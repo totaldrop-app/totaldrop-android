@@ -33,22 +33,24 @@ impl CleanupOutcome {
 }
 
 #[derive(Debug, Default)]
-struct LeftoverCounts {
-    pending_parts: AtomicUsize,
-    pending_dirs: AtomicUsize,
-}
+struct LeftoverCounts(std::sync::Mutex<(usize, usize)>);
 
 /// Per-operation cleanup outcome slot registered once with [`Stop`].
 ///
 /// Replacing the counts on every cleanup pass avoids double-counting across
-/// synchronous drop cleanup and later retry passes.
+/// synchronous drop cleanup and later retry passes, and the mutex ensures
+/// readers never observe a torn `(pending_parts, pending_dirs)` pair.
 #[derive(Debug, Clone)]
 pub(crate) struct CleanupSlot(Arc<LeftoverCounts>);
 
 impl CleanupSlot {
     pub(crate) fn set(&self, pending_parts: usize, pending_dirs: usize) {
-        self.0.pending_parts.store(pending_parts, Ordering::SeqCst);
-        self.0.pending_dirs.store(pending_dirs, Ordering::SeqCst);
+        let mut counts = self
+            .0
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *counts = (pending_parts, pending_dirs);
     }
 
     #[cfg(test)]
@@ -115,6 +117,10 @@ impl Stop {
     }
 
     /// Registers a single leftover-count slot for one receive or cleanup worker.
+    ///
+    /// Drops any already-released single-owner slot whose counts are `(0, 0)` so
+    /// reusing a [`Stop`] handle cannot grow `cleanup_slots` monotonically while
+    /// preserving leftover counts from finished workers.
     pub(crate) fn register_cleanup_slot(&self) -> CleanupSlot {
         let slot = Arc::new(LeftoverCounts::default());
         let mut slots = self
@@ -122,6 +128,16 @@ impl Stop {
             .cleanup_slots
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        slots.retain(|existing| {
+            if Arc::strong_count(existing) > 1 {
+                return true;
+            }
+            let counts = existing
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *counts != (0, 0)
+        });
         slots.push(Arc::clone(&slot));
         CleanupSlot(slot)
     }
@@ -177,12 +193,12 @@ impl Stop {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut out = CleanupOutcome::default();
         for slot in slots.iter() {
-            out.pending_parts = out
-                .pending_parts
-                .saturating_add(slot.pending_parts.load(Ordering::SeqCst));
-            out.pending_dirs = out
-                .pending_dirs
-                .saturating_add(slot.pending_dirs.load(Ordering::SeqCst));
+            let (pending_parts, pending_dirs) = *slot
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            out.pending_parts = out.pending_parts.saturating_add(pending_parts);
+            out.pending_dirs = out.pending_dirs.saturating_add(pending_dirs);
         }
         out
     }
@@ -372,5 +388,65 @@ mod tests {
         slot_a.clear();
         slot_b.clear();
         assert!(stop.wait_cleanup_outcome().await.is_clean());
+    }
+
+    #[test]
+    fn cleanup_outcome_reads_never_tear_across_concurrent_updates() {
+        let stop = Stop::new();
+        let slot = stop.register_cleanup_slot();
+        slot.set(1, 0);
+        let done = Arc::new(AtomicBool::new(false));
+        let done_reader = Arc::clone(&done);
+        let stop_reader = stop.clone();
+
+        let reader = std::thread::spawn(move || {
+            let mut polls = 0usize;
+            while !done_reader.load(Ordering::Acquire) {
+                let outcome = stop_reader.cleanup_outcome();
+                assert!(
+                    (outcome.pending_parts == 1 && outcome.pending_dirs == 0)
+                        || (outcome.pending_parts == 0 && outcome.pending_dirs == 1),
+                    "observed torn outcome: {outcome:?}"
+                );
+                polls = polls.saturating_add(1);
+            }
+            polls
+        });
+
+        for i in 0..100_000usize {
+            if i % 2 == 0 {
+                slot.set(0, 1);
+            } else {
+                slot.set(1, 0);
+            }
+        }
+        done.store(true, Ordering::Release);
+        let _polls = reader.join().unwrap();
+    }
+
+    #[test]
+    fn register_cleanup_slot_prunes_clean_dropped_slots_only() {
+        let stop = Stop::new();
+        let dropped_clean = stop.register_cleanup_slot();
+        dropped_clean.set(0, 0);
+        drop(dropped_clean);
+
+        let dropped_leftover = stop.register_cleanup_slot();
+        dropped_leftover.set(2, 1);
+        drop(dropped_leftover);
+
+        let live_clean = stop.register_cleanup_slot();
+        let _new_slot = stop.register_cleanup_slot();
+
+        // Only dropped_leftover, live_clean, and _new_slot remain.
+        assert_eq!(stop.0.cleanup_slots.lock().unwrap().len(), 3);
+        assert_eq!(
+            stop.cleanup_outcome(),
+            CleanupOutcome {
+                pending_parts: 2,
+                pending_dirs: 1,
+            }
+        );
+        drop(live_clean);
     }
 }

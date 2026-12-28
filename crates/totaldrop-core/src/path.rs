@@ -222,13 +222,14 @@ impl ResetTokens {
             return false;
         };
         self.issued.lock().is_ok_and(|issued| {
-            let mut matched = 0u8;
+            let mut matched = 0u16;
             for t in issued.iter() {
                 let mut diff = 0u8;
                 for (x, y) in t.iter().zip(tail.iter()) {
-                    diff |= std::hint::black_box(x ^ y);
+                    diff |= x ^ y;
                 }
-                matched |= u8::from(std::hint::black_box(diff) == 0);
+                // Bit 8 of `(diff as u16).wrapping_sub(1)` is 1 iff `diff == 0`.
+                matched |= (u16::from(diff).wrapping_sub(1) >> 8) & 1;
             }
             matched != 0
         })
@@ -3507,5 +3508,56 @@ mod tests {
         assert_eq!(sent.len(), 2);
         assert_eq!(sent.last().map(Vec::as_slice), Some(close_pkt.as_slice()));
         fb.answered().await;
+    }
+
+    #[test]
+    fn reset_tokens_is_reset_matches_issued_and_rejects_invalid() {
+        use quinn::crypto::HmacKey;
+
+        let tokens = ResetTokens::new().unwrap();
+        let make_pkt = |tok: &[u8; 16]| {
+            let mut pkt = [0x40u8; MIN_RESET_LEN];
+            pkt[MIN_RESET_LEN - 16..].copy_from_slice(tok);
+            pkt
+        };
+        let sign_token = |t: &ResetTokens, label: &[u8]| -> [u8; 16] {
+            let mut sig = [0u8; 32];
+            t.sign(label, &mut sig);
+            sig[..16].try_into().unwrap()
+        };
+
+        // Empty issued list rejects arbitrary reset packets.
+        assert!(!tokens.is_reset(&make_pkt(&[0xaa; 16])));
+
+        let mut issued = Vec::new();
+        for i in 0..MAX_RESET_TOKENS {
+            let label = format!("cid-{i}");
+            issued.push(sign_token(&tokens, label.as_bytes()));
+        }
+        assert!(tokens.is_reset(&make_pkt(&issued[0])));
+        assert!(tokens.is_reset(&make_pkt(&issued[MAX_RESET_TOKENS - 1])));
+
+        // Evicts oldest token once capacity is exceeded.
+        let newest = sign_token(&tokens, b"cid-overflow");
+        assert!(!tokens.is_reset(&make_pkt(&issued[0])));
+        assert!(tokens.is_reset(&make_pkt(&newest)));
+
+        // Single-bit flip, short packet, and long-header packets are rejected.
+        let mut flipped = newest;
+        flipped[15] ^= 0x01;
+        assert!(!tokens.is_reset(&make_pkt(&flipped)));
+        assert!(!tokens.is_reset(&make_pkt(&newest)[..MIN_RESET_LEN - 1]));
+        let mut long_header = make_pkt(&newest);
+        long_header[0] = 0x80;
+        assert!(!tokens.is_reset(&long_header));
+
+        // Poisoned mutex fails closed.
+        let poisoned = Arc::clone(&tokens);
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoned.issued.lock().unwrap();
+            panic!("poison reset token list");
+        })
+        .join();
+        assert!(!tokens.is_reset(&make_pkt(&newest)));
     }
 }

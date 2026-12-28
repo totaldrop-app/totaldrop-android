@@ -274,6 +274,7 @@ struct DirRecord {
     path: PathBuf,
     #[cfg(unix)]
     id: Option<(u64, u64)>,
+    has_placed: bool,
 }
 
 impl DirRecord {
@@ -288,6 +289,7 @@ impl DirRecord {
             path,
             #[cfg(unix)]
             id,
+            has_placed: false,
         }
     }
 }
@@ -295,7 +297,8 @@ impl DirRecord {
 /// Remove a staged `.part` file only if it is still the regular file created
 /// by this receive. Returns `true` when the record can be dropped (removed,
 /// `NotFound`, non-file, or mismatched identity), and `false` when removal
-/// failed with a non-`NotFound` error and must be retained for retry.
+/// failed with a non-`NotFound` error (or when `expected_id` is `None` on
+/// Unix) and must be retained.
 fn remove_owned_part(path: &Path, expected_id: Option<FileId>) -> bool {
     let meta = match std::fs::symlink_metadata(path) {
         Ok(m) => m,
@@ -306,10 +309,14 @@ fn remove_owned_part(path: &Path, expected_id: Option<FileId>) -> bool {
         return true;
     }
     #[cfg(unix)]
-    if let Some(id) = expected_id
-        && file_id(&meta) != id
     {
-        return true;
+        let Some(id) = expected_id else {
+            // Fail safe: never unlink an unverified pathname on Unix.
+            return false;
+        };
+        if file_id(&meta) != id {
+            return true;
+        }
     }
     #[cfg(not(unix))]
     let _ = expected_id;
@@ -337,10 +344,22 @@ struct ReceiveState {
 }
 
 impl ReceiveState {
+    fn pending_dir_count(&self) -> usize {
+        self.dirs.iter().filter(|rec| !rec.has_placed).count()
+    }
+
+    fn mark_placed_dir(&mut self, dir: &Path) {
+        for rec in &mut self.dirs {
+            if dir.starts_with(&rec.path) {
+                rec.has_placed = true;
+            }
+        }
+    }
+
     fn sync_cleanup_slot(&self) {
         if let Some(slot) = &self.cleanup_slot {
             if self.cleaned {
-                slot.set(self.parts.len(), self.dirs.len());
+                slot.set(self.parts.len(), self.pending_dir_count());
             } else {
                 slot.set(0, 0);
             }
@@ -356,7 +375,10 @@ impl ReceiveState {
                 self.parts.insert(part, id);
             }
         }
-        let dirs = std::mem::take(&mut self.dirs);
+        let dirs: Vec<DirRecord> = std::mem::take(&mut self.dirs)
+            .into_iter()
+            .filter(|rec| !rec.has_placed)
+            .collect();
         // Retry briefly on transient Windows delete-pending / AV locks
         // so empty created folders are not left behind (#92). Retain only
         // records whose removal failed with a non-`NotFound` error — never
@@ -397,7 +419,7 @@ impl ReceiveShared {
 
     fn has_pending_cleanup(&self) -> bool {
         let st = self.lock();
-        !st.parts.is_empty() || !st.dirs.is_empty()
+        !st.parts.is_empty() || st.pending_dir_count() > 0
     }
 }
 
@@ -605,7 +627,7 @@ impl ReceiveCleanup {
             self.state.abandoned.store(true, Ordering::SeqCst);
             let mut st = self.state.lock();
             st.abandoned = true;
-            !st.parts.is_empty() || !st.dirs.is_empty()
+            !st.parts.is_empty() || st.pending_dir_count() > 0
         };
         if needs_work {
             let state = Arc::clone(&self.state);
@@ -952,13 +974,32 @@ impl PlacementGate {
                 {
                     return Err(Error::Stopped);
                 }
-                let r = place_no_clobber(&part.path, &dir, &name);
-                if r.is_ok() && !part.path.exists() {
-                    st.parts.remove(&part.path);
-                    st.sync_cleanup_slot();
-                    part.keep = true;
+                let expected_tmp_id = st.parts.get(&part.path).copied().flatten();
+                let allow_copy_fallback = gate.pre_publish.is_none();
+                match place_no_clobber(
+                    &part.path,
+                    &dir,
+                    &name,
+                    expected_tmp_id,
+                    allow_copy_fallback,
+                ) {
+                    Ok(placed) => {
+                        if !part.path.exists() {
+                            st.parts.remove(&part.path);
+                            st.sync_cleanup_slot();
+                            part.keep = true;
+                        }
+                        st.mark_placed_dir(&dir);
+                        Ok(placed)
+                    }
+                    Err(PlacementError { err, unremoved }) => {
+                        if let Some((path, id)) = unremoved {
+                            st.parts.insert(path, id);
+                            st.sync_cleanup_slot();
+                        }
+                        Err(err)
+                    }
                 }
-                r
             });
             drop(part);
             let _ = tx.send(res);
@@ -2117,14 +2158,54 @@ fn free_name(dir: &Path, name: &str, taken: &HashSet<String>) -> Result<String> 
     Err(Error::Io(std::io::Error::other("no free name")))
 }
 
+#[derive(Debug)]
+struct PlacementError {
+    err: Error,
+    unremoved: Option<(PathBuf, Option<FileId>)>,
+}
+
+enum CopyNoClobberError {
+    AlreadyExists,
+    Failed {
+        err: std::io::Error,
+        unremoved: Option<(PathBuf, Option<FileId>)>,
+    },
+}
+
+/// Whether `hard_link` failed because the filesystem disables hard links
+/// (Android 15+ MediaProvider FUSE returns `ENOSYS`/`Unsupported`; FAT32,
+/// exFAT, sdcardfs, and FUSE often return `EPERM` = errno 1, distinct from
+/// `EACCES` = errno 13).
+fn is_hard_link_unsupported(err: &std::io::Error) -> bool {
+    err.kind() == std::io::ErrorKind::Unsupported || (cfg!(unix) && err.raw_os_error() == Some(1))
+}
+
 /// Atomically copy `tmp` into a newly created `candidate` (`O_CREAT | O_EXCL`),
 /// returning `Err(AlreadyExists)` without touching any existing file or
-/// symlink at `candidate`. Removes `candidate` if copying or syncing fails.
-fn copy_no_clobber(tmp: &Path, candidate: &Path) -> std::io::Result<Option<FileId>> {
-    let mut dst = std::fs::OpenOptions::new()
+/// symlink at `candidate`. Verifies `tmp` is a regular file matching
+/// `expected_tmp_id` (when known on Unix), preserves permissions on `dst`, and
+/// reports `candidate` as `unremoved` if rollback removal fails.
+fn copy_no_clobber(
+    tmp: &Path,
+    candidate: &Path,
+    expected_tmp_id: Option<FileId>,
+) -> std::result::Result<Option<FileId>, CopyNoClobberError> {
+    let mut dst = match std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(candidate)?;
+        .open(candidate)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(CopyNoClobberError::AlreadyExists);
+        }
+        Err(err) => {
+            return Err(CopyNoClobberError::Failed {
+                err,
+                unremoved: None,
+            });
+        }
+    };
     let cand_id = dst
         .metadata()
         .ok()
@@ -2133,7 +2214,25 @@ fn copy_no_clobber(tmp: &Path, candidate: &Path) -> std::io::Result<Option<FileI
     let copy_res = (|| -> std::io::Result<()> {
         let mut src = std::fs::File::open(tmp)?;
         let src_meta = src.metadata()?;
+        if !src_meta.file_type().is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "staged file is not a regular file",
+            ));
+        }
+        #[cfg(unix)]
+        if let Some(expected) = expected_tmp_id
+            && file_id(&src_meta) != expected
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "staged file identity changed",
+            ));
+        }
+        #[cfg(not(unix))]
+        let _ = expected_tmp_id;
         std::io::copy(&mut src, &mut dst)?;
+        dst.set_permissions(src_meta.permissions())?;
         dst.sync_all()?;
         if let Ok(modified) = src_meta.modified() {
             let _ = dst.set_modified(modified);
@@ -2142,36 +2241,91 @@ fn copy_no_clobber(tmp: &Path, candidate: &Path) -> std::io::Result<Option<FileI
     })();
     drop(dst);
     if let Err(err) = copy_res {
-        let _ = remove_owned_part(candidate, cand_id);
-        return Err(err);
+        let unremoved = if remove_owned_part(candidate, cand_id) {
+            None
+        } else {
+            Some((candidate.to_path_buf(), cand_id))
+        };
+        return Err(CopyNoClobberError::Failed { err, unremoved });
     }
     Ok(cand_id)
+}
+
+fn copy_and_unlink_fallback<U>(
+    tmp: &Path,
+    candidate: PathBuf,
+    expected_tmp_id: Option<FileId>,
+    unlink: U,
+) -> std::result::Result<Option<PathBuf>, PlacementError>
+where
+    U: FnMut(&Path) -> std::io::Result<()>,
+{
+    match copy_no_clobber(tmp, &candidate, expected_tmp_id) {
+        Ok(cand_id) => {
+            if let Err(err) = unlink_probe_with_retry(tmp, unlink, std::thread::sleep) {
+                let unremoved = if remove_owned_part(&candidate, cand_id) {
+                    None
+                } else {
+                    Some((candidate, cand_id))
+                };
+                return Err(PlacementError { err, unremoved });
+            }
+            Ok(Some(candidate))
+        }
+        Err(CopyNoClobberError::AlreadyExists) => Ok(None),
+        Err(CopyNoClobberError::Failed { err, unremoved }) => Err(PlacementError {
+            err: Error::Io(err),
+            unremoved,
+        }),
+    }
 }
 
 /// Move a verified temporary file to `name` in `dir` without ever replacing
 /// an existing file or symlink. A hard link fails atomically if the name
 /// exists, so a file that appears at the last moment is never overwritten; then
-/// the temporary name is removed. Only `Unsupported` and `CrossesDevices`
-/// fall back to an atomic `create_new` copy + `sync_all` + unlink (never a
-/// check-then-rename). Other errors such as `PermissionDenied` fail closed.
-fn place_no_clobber_with<L>(tmp: &Path, dir: &Path, name: &str, mut link: L) -> Result<PathBuf>
+/// the temporary name is removed.
+///
+/// On `Unsupported` or Unix `EPERM` (`errno 1`), falls back to `rename` after
+/// `symlink_metadata`, preserving the inode (`pre_publish` xattrs/labels), 1x
+/// disk usage, and lock responsiveness. Without
+/// `rustix::fs::renameat_with(..., RenameFlags::NOREPLACE)` (tracked for
+/// upstream `totaldrop` so `unsafe_code = "forbid"` is preserved without
+/// adding new dependencies here), those filesystems retain a narrow
+/// check-then-rename window while `EACCES` (`errno 13`) and all other errors
+/// fail closed.
+///
+/// On `CrossesDevices`, fails closed when `!allow_copy_fallback` (i.e. when a
+/// `pre_publish` hook is active, so an untagged new inode is never exposed);
+/// otherwise uses atomic `create_new` copy + mode preservation + `sync_all` +
+/// unlink.
+fn place_no_clobber_with_unlink<L, U>(
+    tmp: &Path,
+    dir: &Path,
+    name: &str,
+    expected_tmp_id: Option<FileId>,
+    allow_copy_fallback: bool,
+    mut link: L,
+    mut unlink: U,
+) -> std::result::Result<PathBuf, PlacementError>
 where
     L: FnMut(&Path, &Path) -> std::io::Result<()>,
+    U: FnMut(&Path) -> std::io::Result<()>,
 {
-    let tmp_id = std::fs::symlink_metadata(tmp)
-        .ok()
-        .filter(|m| m.file_type().is_file())
-        .map(|m| file_id(&m));
     let mut taken = HashSet::new();
     for _ in 0..10_000 {
-        let candidate = dir.join(free_name(dir, name, &taken)?);
+        let candidate = dir.join(free_name(dir, name, &taken).map_err(|err| PlacementError {
+            err,
+            unremoved: None,
+        })?);
         match link(tmp, &candidate) {
             Ok(()) => {
-                if let Err(err) =
-                    unlink_probe_with_retry(tmp, |p| std::fs::remove_file(p), std::thread::sleep)
-                {
-                    let _ = remove_owned_part(&candidate, tmp_id);
-                    return Err(err);
+                if let Err(err) = unlink_probe_with_retry(tmp, &mut unlink, std::thread::sleep) {
+                    let unremoved = if remove_owned_part(&candidate, expected_tmp_id) {
+                        None
+                    } else {
+                        Some((candidate, expected_tmp_id))
+                    };
+                    return Err(PlacementError { err, unremoved });
                 }
                 return Ok(candidate);
             }
@@ -2180,40 +2334,120 @@ where
                     taken.insert(n.to_lowercase());
                 }
             }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::Unsupported | std::io::ErrorKind::CrossesDevices
-                ) =>
-            {
-                match copy_no_clobber(tmp, &candidate) {
-                    Ok(cand_id) => {
-                        if let Err(err) = unlink_probe_with_retry(
-                            tmp,
-                            |p| std::fs::remove_file(p),
-                            std::thread::sleep,
-                        ) {
-                            let _ = remove_owned_part(&candidate, cand_id);
-                            return Err(err);
+            Err(e) if is_hard_link_unsupported(&e) => {
+                match std::fs::symlink_metadata(&candidate) {
+                    Ok(_) => {
+                        if let Some(n) = candidate.file_name().and_then(|n| n.to_str()) {
+                            taken.insert(n.to_lowercase());
                         }
-                        return Ok(candidate);
+                        continue;
                     }
-                    Err(copy_err) if copy_err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    Err(meta_err) if meta_err.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(meta_err) => {
+                        return Err(PlacementError {
+                            err: Error::Io(meta_err),
+                            unremoved: None,
+                        });
+                    }
+                }
+                match std::fs::rename(tmp, &candidate) {
+                    Ok(()) => return Ok(candidate),
+                    Err(rename_err) if rename_err.kind() == std::io::ErrorKind::CrossesDevices => {
+                        if !allow_copy_fallback {
+                            return Err(PlacementError {
+                                err: Error::Io(rename_err),
+                                unremoved: None,
+                            });
+                        }
+                        if let Some(placed) = copy_and_unlink_fallback(
+                            tmp,
+                            candidate.clone(),
+                            expected_tmp_id,
+                            &mut unlink,
+                        )? {
+                            return Ok(placed);
+                        }
                         if let Some(n) = candidate.file_name().and_then(|n| n.to_str()) {
                             taken.insert(n.to_lowercase());
                         }
                     }
-                    Err(copy_err) => return Err(Error::Io(copy_err)),
+                    Err(rename_err) => {
+                        return Err(PlacementError {
+                            err: Error::Io(rename_err),
+                            unremoved: None,
+                        });
+                    }
                 }
             }
-            Err(e) => return Err(Error::Io(e)),
+            Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+                if !allow_copy_fallback {
+                    return Err(PlacementError {
+                        err: Error::Io(e),
+                        unremoved: None,
+                    });
+                }
+                if let Some(placed) =
+                    copy_and_unlink_fallback(tmp, candidate.clone(), expected_tmp_id, &mut unlink)?
+                {
+                    return Ok(placed);
+                }
+                if let Some(n) = candidate.file_name().and_then(|n| n.to_str()) {
+                    taken.insert(n.to_lowercase());
+                }
+            }
+            Err(e) => {
+                return Err(PlacementError {
+                    err: Error::Io(e),
+                    unremoved: None,
+                });
+            }
         }
     }
-    Err(Error::Io(std::io::Error::other("no free name")))
+    Err(PlacementError {
+        err: Error::Io(std::io::Error::other("no free name")),
+        unremoved: None,
+    })
 }
 
-fn place_no_clobber(tmp: &Path, dir: &Path, name: &str) -> Result<PathBuf> {
-    place_no_clobber_with(tmp, dir, name, |src, dst| std::fs::hard_link(src, dst))
+#[cfg(test)]
+fn place_no_clobber_with<L>(
+    tmp: &Path,
+    dir: &Path,
+    name: &str,
+    expected_tmp_id: Option<FileId>,
+    allow_copy_fallback: bool,
+    link: L,
+) -> std::result::Result<PathBuf, PlacementError>
+where
+    L: FnMut(&Path, &Path) -> std::io::Result<()>,
+{
+    place_no_clobber_with_unlink(
+        tmp,
+        dir,
+        name,
+        expected_tmp_id,
+        allow_copy_fallback,
+        link,
+        |p| std::fs::remove_file(p),
+    )
+}
+
+fn place_no_clobber(
+    tmp: &Path,
+    dir: &Path,
+    name: &str,
+    expected_tmp_id: Option<FileId>,
+    allow_copy_fallback: bool,
+) -> std::result::Result<PathBuf, PlacementError> {
+    place_no_clobber_with_unlink(
+        tmp,
+        dir,
+        name,
+        expected_tmp_id,
+        allow_copy_fallback,
+        |src, dst| std::fs::hard_link(src, dst),
+        |p| std::fs::remove_file(p),
+    )
 }
 
 /// Refuse any path that is not `dest` followed by plain names. This is a
@@ -2237,18 +2471,25 @@ fn check_beneath(dest: &Path, path: &Path) -> Result<()> {
 /// Fails with `AlreadyExists` if any entry already exists at `path`.
 fn create_dir_owned(path: &Path) -> std::io::Result<DirRecord> {
     std::fs::create_dir(path)?;
-    let meta = std::fs::symlink_metadata(path)?;
-    if !meta.file_type().is_dir() {
-        return Err(std::io::Error::other(format!(
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_dir() => Ok(DirRecord {
+            path: path.to_path_buf(),
+            #[cfg(unix)]
+            id: Some((meta.dev(), meta.ino())),
+            has_placed: false,
+        }),
+        Ok(_) => Err(std::io::Error::other(format!(
             "{} changed while creating directory",
             path.display()
-        )));
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(e),
+        Err(_) => Ok(DirRecord {
+            path: path.to_path_buf(),
+            #[cfg(unix)]
+            id: None,
+            has_placed: false,
+        }),
     }
-    Ok(DirRecord {
-        path: path.to_path_buf(),
-        #[cfg(unix)]
-        id: Some((meta.dev(), meta.ino())),
-    })
 }
 
 /// Ensure a nested subdirectory beneath a top-level folder already claimed by
@@ -3138,7 +3379,7 @@ where
             .map(|(idx, (from, _))| (from.clone(), idx))
             .collect();
 
-        let mut claimed_top_dirs: HashSet<usize> = HashSet::new();
+        let mut claimed_top_dirs: HashMap<usize, Option<FileId>> = HashMap::new();
         let mut top_file_slots = std::collections::HashMap::new();
         let mut top_dir_file_slots = std::collections::HashMap::new();
         let mut top_dirs_with_files = HashSet::new();
@@ -3169,7 +3410,27 @@ where
                             return Ok(PrepareOutcome::Stopped);
                         }
                         if let Some(slot) = top_slot {
-                            if !claimed_top_dirs.contains(&slot) {
+                            if let Some(&expected_id) = claimed_top_dirs.get(&slot) {
+                                // Already created by this receive: verify it is still the same real directory.
+                                let meta = std::fs::symlink_metadata(&path)?;
+                                if !meta.file_type().is_dir() {
+                                    return Err(Error::Io(std::io::Error::other(format!(
+                                        "{} exists and is not a directory",
+                                        path.display()
+                                    ))));
+                                }
+                                #[cfg(unix)]
+                                if let Some(id) = expected_id
+                                    && file_id(&meta) != id
+                                {
+                                    return Err(Error::Io(std::io::Error::other(format!(
+                                        "{} changed while receiving",
+                                        path.display()
+                                    ))));
+                                }
+                                #[cfg(not(unix))]
+                                let _ = expected_id;
+                            } else {
                                 let orig_top = renames
                                     .get(slot)
                                     .map_or_else(|| seg.clone(), |(from, _)| from.clone());
@@ -3193,8 +3454,15 @@ where
                                         res
                                     };
                                     match create_res {
-                                        Ok(_) => {
-                                            claimed_top_dirs.insert(slot);
+                                        Ok(rec) => {
+                                            #[cfg(unix)]
+                                            let id = rec.id;
+                                            #[cfg(not(unix))]
+                                            let id = {
+                                                let _ = rec;
+                                                Some(())
+                                            };
+                                            claimed_top_dirs.insert(slot, id);
                                             created_dir = true;
                                             claimed = true;
                                             break;
@@ -3214,15 +3482,6 @@ where
                                 }
                                 if !claimed {
                                     return Err(Error::Io(std::io::Error::other("no free name")));
-                                }
-                            } else {
-                                // Already created by this receive: verify it is still a real directory.
-                                let meta = std::fs::symlink_metadata(&path)?;
-                                if !meta.file_type().is_dir() {
-                                    return Err(Error::Io(std::io::Error::other(format!(
-                                        "{} exists and is not a directory",
-                                        path.display()
-                                    ))));
                                 }
                             }
                         } else {
@@ -3628,7 +3887,7 @@ where
                         _ => None,
                     })
                     .is_some_and(|name| failed_dir_roots.contains(name));
-                if matches {
+                if matches && !rec.has_placed {
                     remove.push(rec);
                 } else {
                     keep.push(rec);
@@ -3752,12 +4011,12 @@ where
 {
     let cleanup_guard = stop.begin_cleanup();
     let dirs_slot = stop.register_cleanup_slot();
+    // Fail closed if the worker panics before `remove_fn` finishes.
+    dirs_slot.set(0, dirs_to_remove.len());
     tokio::task::spawn_blocking(move || {
         let _cleanup = cleanup_guard;
         let failed = remove_fn(&dirs_to_remove);
-        if !failed.is_empty() {
-            dirs_slot.set(0, failed.len());
-        }
+        dirs_slot.set(0, failed.len());
     })
 }
 
@@ -3794,6 +4053,9 @@ where
     let mut kept: HashSet<&Path> = HashSet::new();
     let mut failed: Vec<DirRecord> = Vec::new();
     for dir in dirs.iter().rev() {
+        if dir.has_placed {
+            continue;
+        }
         if kept.contains(dir.path.as_path()) {
             if let Some(parent) = dir.path.parent() {
                 kept.insert(parent);
@@ -3842,6 +4104,7 @@ where
             path,
             #[cfg(unix)]
             id: None,
+            has_placed: false,
         })
         .collect();
     remove_dir_records_with_retry(&records, |rec| rmdir(&rec.path), sleep)
@@ -4821,8 +5084,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("td-place-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.txt"), b"old").unwrap();
-        std::fs::write(dir.join(".tmp1"), b"new").unwrap();
-        let placed = place_no_clobber(&dir.join(".tmp1"), &dir, "a.txt").unwrap();
+        let tmp1 = dir.join(".tmp1");
+        std::fs::write(&tmp1, b"new").unwrap();
+        let tmp1_id = file_id(&std::fs::symlink_metadata(&tmp1).unwrap());
+        let placed = place_no_clobber(&tmp1, &dir, "a.txt", Some(tmp1_id), true).unwrap();
         assert_eq!(placed, dir.join("a (2).txt"));
         assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"old");
         assert_eq!(std::fs::read(&placed).unwrap(), b"new");
@@ -6116,58 +6381,325 @@ mod tests {
     fn placement_fallback_never_clobbers_and_rejects_permission_denied() {
         let base = temp_test_dir("place-fallback");
 
-        // `Unsupported` falls back to atomic `create_new` copy and never overwrites an existing file.
+        // (a) `Unsupported` with `allow_copy_fallback == false` (`pre_publish` active)
+        // uses `rename` to preserve the inode (xattrs/labels) and skips existing files.
         let existing = base.join("doc.txt");
         let tmp_unsupported = base.join(".tmp-unsupported");
         std::fs::write(&existing, b"keep-existing").unwrap();
         std::fs::write(&tmp_unsupported, b"new-content").unwrap();
-        let placed = place_no_clobber_with(&tmp_unsupported, &base, "doc.txt", |_, _| {
-            Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
-        })
+        let tmp_unsupported_id = file_id(&std::fs::symlink_metadata(&tmp_unsupported).unwrap());
+        let placed = place_no_clobber_with(
+            &tmp_unsupported,
+            &base,
+            "doc.txt",
+            Some(tmp_unsupported_id),
+            false,
+            |_, _| Err(std::io::Error::from(std::io::ErrorKind::Unsupported)),
+        )
         .unwrap();
         assert_eq!(placed, base.join("doc (2).txt"));
+        assert_eq!(
+            file_id(&std::fs::symlink_metadata(&placed).unwrap()),
+            tmp_unsupported_id,
+            "Unsupported fallback must preserve inode for pre_publish xattrs/labels"
+        );
         assert_eq!(std::fs::read(&existing).unwrap(), b"keep-existing");
         assert_eq!(std::fs::read(&placed).unwrap(), b"new-content");
         assert!(!tmp_unsupported.exists());
 
-        // `CrossesDevices` also uses atomic `create_new` copy without clobbering.
+        // (b) `CrossesDevices` fails closed when `allow_copy_fallback == false`.
+        let tmp_exdev_blocked = base.join(".tmp-exdev-blocked");
+        std::fs::write(&tmp_exdev_blocked, b"blocked").unwrap();
+        let tmp_exdev_blocked_id = file_id(&std::fs::symlink_metadata(&tmp_exdev_blocked).unwrap());
+        let err = place_no_clobber_with(
+            &tmp_exdev_blocked,
+            &base,
+            "exdev-blocked.txt",
+            Some(tmp_exdev_blocked_id),
+            false,
+            |_, _| Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices)),
+        )
+        .unwrap_err();
+        assert!(matches!(err.err, Error::Io(e) if e.kind() == std::io::ErrorKind::CrossesDevices));
+        assert!(err.unremoved.is_none());
+        assert!(!base.join("exdev-blocked.txt").exists());
+        assert!(tmp_exdev_blocked.exists());
+
+        // (c) `CrossesDevices` with `allow_copy_fallback == true` copies atomically
+        // without clobbering existing files/symlinks/dangling symlinks and preserves mode.
         let tmp_exdev = base.join(".tmp-exdev");
         std::fs::write(&tmp_exdev, b"exdev-content").unwrap();
-        let placed_exdev = place_no_clobber_with(&tmp_exdev, &base, "doc.txt", |_, _| {
-            Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices))
-        })
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp_exdev, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let tmp_exdev_id = file_id(&std::fs::symlink_metadata(&tmp_exdev).unwrap());
+        let placed_exdev = place_no_clobber_with(
+            &tmp_exdev,
+            &base,
+            "doc.txt",
+            Some(tmp_exdev_id),
+            true,
+            |_, _| Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices)),
+        )
         .unwrap();
         assert_eq!(placed_exdev, base.join("doc (3).txt"));
         assert_eq!(std::fs::read(&placed_exdev).unwrap(), b"exdev-content");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::symlink_metadata(&placed_exdev)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
         assert!(!tmp_exdev.exists());
 
-        // `PermissionDenied` fails closed without falling back or removing `tmp`.
-        let tmp_denied = base.join(".tmp-denied");
-        std::fs::write(&tmp_denied, b"denied-content").unwrap();
-        let err = place_no_clobber_with(&tmp_denied, &base, "denied.txt", |_, _| {
-            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
-        })
-        .unwrap_err();
-        assert!(matches!(err, Error::Io(e) if e.kind() == std::io::ErrorKind::PermissionDenied));
-        assert!(!base.join("denied.txt").exists());
-        assert!(tmp_denied.exists());
+        // `CrossesDevices` skips a pre-existing regular file, live symlink,
+        // and a dangling symlink raced in right before `copy_no_clobber`.
+        #[cfg(unix)]
+        {
+            let outside_target = base.join("outside.txt");
+            let dangling_target = base.join("never-created.txt");
+            std::fs::write(&outside_target, b"outside").unwrap();
+            std::fs::write(base.join("sym.txt"), b"regular").unwrap();
+            std::os::unix::fs::symlink(&outside_target, base.join("sym (2).txt")).unwrap();
 
-        // Atomic fallback skips a candidate created right before `copy_no_clobber`.
+            let tmp_sym = base.join(".tmp-sym");
+            std::fs::write(&tmp_sym, b"incoming-sym").unwrap();
+            let tmp_sym_id = file_id(&std::fs::symlink_metadata(&tmp_sym).unwrap());
+            let mut injected = false;
+            let placed_sym = place_no_clobber_with(
+                &tmp_sym,
+                &base,
+                "sym.txt",
+                Some(tmp_sym_id),
+                true,
+                |_, dst| {
+                    if !injected && dst.file_name().and_then(|n| n.to_str()) == Some("sym (3).txt")
+                    {
+                        std::os::unix::fs::symlink(&dangling_target, dst).unwrap();
+                        injected = true;
+                    }
+                    Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices))
+                },
+            )
+            .unwrap();
+            assert!(
+                injected,
+                "dangling symlink candidate must reach copy_no_clobber and be skipped via AlreadyExists"
+            );
+            assert_eq!(placed_sym, base.join("sym (4).txt"));
+            assert_eq!(std::fs::read(&outside_target).unwrap(), b"outside");
+            assert!(!dangling_target.exists());
+            assert_eq!(std::fs::read(&placed_sym).unwrap(), b"incoming-sym");
+        }
+
+        // `CrossesDevices` rejects a staged file whose Unix identity changed and cleans `candidate`.
+        #[cfg(unix)]
+        {
+            let tmp_swapped = base.join(".tmp-swapped");
+            std::fs::write(&tmp_swapped, b"swapped").unwrap();
+            let wrong_id = (0u64, 0u64);
+            let err = place_no_clobber_with(
+                &tmp_swapped,
+                &base,
+                "swapped.txt",
+                Some(wrong_id),
+                true,
+                |_, _| Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices)),
+            )
+            .unwrap_err();
+            assert!(
+                matches!(err.err, Error::Io(e) if e.kind() == std::io::ErrorKind::InvalidInput)
+            );
+            assert!(err.unremoved.is_none());
+            assert!(!base.join("swapped.txt").exists());
+        }
+
+        // (d) On Unix, `EPERM` (errno 1) falls back via inode-preserving rename,
+        // while `EACCES` (errno 13) fails closed.
+        #[cfg(unix)]
+        {
+            let existing_eperm = base.join("eperm.txt");
+            let tmp_eperm = base.join(".tmp-eperm");
+            std::fs::write(&existing_eperm, b"keep-eperm").unwrap();
+            std::fs::write(&tmp_eperm, b"eperm-new").unwrap();
+            let tmp_eperm_id = file_id(&std::fs::symlink_metadata(&tmp_eperm).unwrap());
+            let placed_eperm = place_no_clobber_with(
+                &tmp_eperm,
+                &base,
+                "eperm.txt",
+                Some(tmp_eperm_id),
+                false,
+                |_, _| Err(std::io::Error::from_raw_os_error(1)),
+            )
+            .unwrap();
+            assert_eq!(placed_eperm, base.join("eperm (2).txt"));
+            assert_eq!(
+                file_id(&std::fs::symlink_metadata(&placed_eperm).unwrap()),
+                tmp_eperm_id
+            );
+            assert_eq!(std::fs::read(&existing_eperm).unwrap(), b"keep-eperm");
+            assert_eq!(std::fs::read(&placed_eperm).unwrap(), b"eperm-new");
+
+            let tmp_eacces = base.join(".tmp-eacces");
+            std::fs::write(&tmp_eacces, b"eacces-content").unwrap();
+            let tmp_eacces_id = file_id(&std::fs::symlink_metadata(&tmp_eacces).unwrap());
+            let err = place_no_clobber_with(
+                &tmp_eacces,
+                &base,
+                "eacces.txt",
+                Some(tmp_eacces_id),
+                true,
+                |_, _| Err(std::io::Error::from_raw_os_error(13)),
+            )
+            .unwrap_err();
+            assert!(
+                matches!(err.err, Error::Io(e) if e.kind() == std::io::ErrorKind::PermissionDenied)
+            );
+            assert!(!base.join("eacces.txt").exists());
+            assert!(tmp_eacces.exists());
+        }
+
+        // `Unsupported` skips a candidate created right before `rename`.
         let raced = base.join("raced.txt");
         let tmp_raced = base.join(".tmp-raced");
         std::fs::write(&tmp_raced, b"incoming").unwrap();
+        let tmp_raced_id = file_id(&std::fs::symlink_metadata(&tmp_raced).unwrap());
         let mut injected = false;
-        let placed_raced = place_no_clobber_with(&tmp_raced, &base, "raced.txt", |_, dst| {
-            if !injected {
-                injected = true;
-                std::fs::write(dst, b"concurrent-winner").unwrap();
-            }
-            Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
-        })
+        let placed_raced = place_no_clobber_with(
+            &tmp_raced,
+            &base,
+            "raced.txt",
+            Some(tmp_raced_id),
+            false,
+            |_, dst| {
+                if !injected {
+                    injected = true;
+                    std::fs::write(dst, b"concurrent-winner").unwrap();
+                }
+                Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+            },
+        )
         .unwrap();
         assert_eq!(placed_raced, base.join("raced (2).txt"));
         assert_eq!(std::fs::read(&raced).unwrap(), b"concurrent-winner");
         assert_eq!(std::fs::read(&placed_raced).unwrap(), b"incoming");
+
+        // (e) On Unix, `remove_owned_part(path, None)` fails safe without deleting.
+        // And when `hard_link` succeeds but both unlink(tmp) and rollback fail,
+        // `place_no_clobber_with_unlink` returns the unremoved candidate for tracking.
+        #[cfg(unix)]
+        {
+            let unverified = base.join(".tmp-unverified");
+            std::fs::write(&unverified, b"keep-me").unwrap();
+            assert!(!remove_owned_part(&unverified, None));
+            assert!(unverified.exists());
+
+            let err = place_no_clobber_with_unlink(
+                &unverified,
+                &base,
+                "unremoved.txt",
+                None,
+                true,
+                |src, dst| std::fs::hard_link(src, dst),
+                |_| Err(std::io::Error::from(std::io::ErrorKind::ReadOnlyFilesystem)),
+            )
+            .unwrap_err();
+            assert!(
+                matches!(err.err, Error::Io(e) if e.kind() == std::io::ErrorKind::ReadOnlyFilesystem)
+            );
+            assert_eq!(err.unremoved, Some((base.join("unremoved.txt"), None)));
+            assert!(base.join("unremoved.txt").exists());
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn clean_now_skips_placed_dirs_without_pending_count() {
+        let base = temp_test_dir("placed-dirs-clean");
+        let folder = base.join("Folder");
+        let sub = folder.join("Sub");
+        let empty = folder.join("Empty");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&empty).unwrap();
+        let saved_file = sub.join("a.txt");
+        std::fs::write(&saved_file, b"saved").unwrap();
+
+        let stop = Stop::new();
+        let slot = stop.register_cleanup_slot();
+        let mut state = ReceiveState {
+            cleanup_slot: Some(slot),
+            dirs: vec![
+                DirRecord::from_path(folder.clone()),
+                DirRecord::from_path(sub.clone()),
+                DirRecord::from_path(empty.clone()),
+            ],
+            ..ReceiveState::default()
+        };
+        state.mark_placed_dir(&sub);
+        assert_eq!(state.pending_dir_count(), 1);
+        let mut rmdir_calls = 0usize;
+        let mut sleep_calls = 0usize;
+        let kept = remove_dir_records_with_retry(
+            &state.dirs,
+            |_| {
+                rmdir_calls += 1;
+                Ok(())
+            },
+            |_| sleep_calls += 1,
+        );
+        assert!(kept.is_empty());
+        assert_eq!(rmdir_calls, 1, "only Empty should be passed to rmdir");
+        assert_eq!(sleep_calls, 0);
+
+        state.clean_now();
+
+        assert!(folder.is_dir());
+        assert!(sub.is_dir());
+        assert!(saved_file.is_file());
+        assert!(!empty.exists());
+        assert!(state.dirs.is_empty());
+        assert_eq!(
+            stop.cleanup_outcome(),
+            crate::CleanupOutcome {
+                pending_parts: 0,
+                pending_dirs: 0,
+            }
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn prune_dirs_worker_panic_fails_closed() {
+        let base = temp_test_dir("prune-panic");
+        let dir_a = base.join("a");
+        let dir_b = base.join("b");
+        let rec_a = create_dir_owned(&dir_a).unwrap();
+        let rec_b = create_dir_owned(&dir_b).unwrap();
+        let stop = Stop::new();
+
+        let handle = spawn_prune_dirs(&stop, vec![rec_a, rec_b], |_| {
+            std::panic::resume_unwind(Box::new("simulated prune worker panic"));
+        });
+        assert!(handle.await.is_err());
+
+        let outcome = tokio::time::timeout(Duration::from_secs(2), stop.wait_cleanup_outcome())
+            .await
+            .unwrap();
+        assert_eq!(
+            outcome,
+            crate::CleanupOutcome {
+                pending_parts: 0,
+                pending_dirs: 2,
+            }
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }

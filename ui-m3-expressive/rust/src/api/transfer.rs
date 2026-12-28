@@ -468,7 +468,7 @@ pub fn max_text_bytes() -> i64 {
 const TEARDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Maximum byte length accepted by [`normalize_code`] before scanning.
-const MAX_NORMALIZE_CODE_BYTES: usize = 4096;
+const MAX_NORMALIZE_CODE_BYTES: usize = 65_536;
 
 fn take_once<T>(slot: &Mutex<Option<T>>, already_msg: &str) -> Result<T, TransferError> {
     let mut guard = slot
@@ -479,23 +479,63 @@ fn take_once<T>(slot: &Mutex<Option<T>>, already_msg: &str) -> Result<T, Transfe
         .ok_or_else(|| TransferError::other(already_msg))
 }
 
-async fn await_teardown_detail(stop: &Stop) -> Option<String> {
-    match tokio::time::timeout(TEARDOWN_GRACE, stop.wait_cleanup_outcome()).await {
+async fn await_teardown_detail_with<W, F, C>(
+    grace: std::time::Duration,
+    wait_outcome: W,
+    snapshot_outcome: C,
+) -> Option<String>
+where
+    W: FnOnce() -> F,
+    F: std::future::Future<Output = totaldrop_core::CleanupOutcome>,
+    C: FnOnce() -> totaldrop_core::CleanupOutcome,
+{
+    match tokio::time::timeout(grace, wait_outcome()).await {
         Ok(outcome) if outcome.is_clean() => None,
         Ok(outcome) => Some(format!(
             "cleanup incomplete: {} partial file(s), {} empty folder(s) pending",
             outcome.pending_parts, outcome.pending_dirs
         )),
         Err(_) => {
-            let outcome = stop.cleanup_outcome();
+            let outcome = snapshot_outcome();
             Some(format!(
                 "cleanup still finishing after {}s ({} partial file(s), {} empty folder(s) pending)",
-                TEARDOWN_GRACE.as_secs(),
+                grace.as_secs(),
                 outcome.pending_parts,
                 outcome.pending_dirs
             ))
         }
     }
+}
+
+async fn await_teardown_detail(stop: &Stop) -> Option<String> {
+    await_teardown_detail_with(
+        TEARDOWN_GRACE,
+        || stop.wait_cleanup_outcome(),
+        || stop.cleanup_outcome(),
+    )
+    .await
+}
+
+async fn on_runtime_with_teardown<F, T>(fut: F, stop: Stop) -> Result<T, TransferError>
+where
+    F: std::future::Future<Output = Result<T, TransferError>> + Send + 'static,
+    T: Send + 'static,
+{
+    RUNTIME
+        .spawn(async move {
+            let joined = RUNTIME.spawn(fut).await;
+            let cleanup_note = await_teardown_detail(&stop).await;
+            match joined {
+                Ok(Ok(value)) => Ok(value),
+                Ok(Err(err)) => Err(append_detail(err, cleanup_note)),
+                Err(_) => Err(append_detail(
+                    TransferError::other("internal task failed"),
+                    cleanup_note,
+                )),
+            }
+        })
+        .await
+        .unwrap_or_else(|_| Err(TransferError::other("internal task failed")))
 }
 
 fn append_detail(mut err: TransferError, note: Option<String>) -> TransferError {
@@ -523,19 +563,23 @@ pub async fn run_send(session: &SendSession, stopper: &Stopper, sink: StreamSink
     prepared.set_gateway(current_gateway());
     let events = core_events(sink.clone());
     let stop = stopper.stop.clone();
-    let result = on_runtime(async move {
-        let teardown_stop = stop.clone();
-        let res = prepared.run_with(events, stop).await;
-        let cleanup_note = await_teardown_detail(&teardown_stop).await;
-        let r = res.map_err(|e| append_detail(TransferError::on_send(e), cleanup_note))?;
-        Ok(TransferSummary {
-            files_ok: n(r.files_ok),
-            files_failed: n(r.files_failed),
-            bytes: b(r.bytes),
-            saved: Vec::new(),
-            text: None,
-        })
-    })
+    let teardown_stop = stop.clone();
+    let result = on_runtime_with_teardown(
+        async move {
+            let r = prepared
+                .run_with(events, stop)
+                .await
+                .map_err(TransferError::on_send)?;
+            Ok(TransferSummary {
+                files_ok: n(r.files_ok),
+                files_failed: n(r.files_failed),
+                bytes: b(r.bytes),
+                saved: Vec::new(),
+                text: None,
+            })
+        },
+        teardown_stop,
+    )
     .await;
     finish(&sink, result);
 }
@@ -653,24 +697,29 @@ pub async fn accept_offer(
     };
     let events = core_events(sink.clone());
     let stop = stopper.stop.clone();
-    let result = on_runtime(async move {
-        let dest = PathBuf::from(destination);
-        let dest_for_mkdir = dest.clone();
-        tokio::task::spawn_blocking(move || std::fs::create_dir_all(&dest_for_mkdir))
-            .await
-            .map_err(|_| TransferError::other("internal task failed"))?
-            .map_err(|e| TransferError::from(totaldrop_core::Error::Io(e)))?;
-        let res = incoming.accept_with(&dest, events, &stop).await;
-        let cleanup_note = await_teardown_detail(&stop).await;
-        let r = res.map_err(|e| append_detail(TransferError::from(e), cleanup_note))?;
-        Ok(TransferSummary {
-            files_ok: n(r.files_ok),
-            files_failed: n(r.files_failed),
-            bytes: b(r.bytes),
-            saved: r.placed.iter().map(|p| p.display().to_string()).collect(),
-            text: None,
-        })
-    })
+    let teardown_stop = stop.clone();
+    let result = on_runtime_with_teardown(
+        async move {
+            let dest = PathBuf::from(destination);
+            let dest_for_mkdir = dest.clone();
+            tokio::task::spawn_blocking(move || std::fs::create_dir_all(&dest_for_mkdir))
+                .await
+                .map_err(|_| TransferError::other("internal task failed"))?
+                .map_err(|e| TransferError::from(totaldrop_core::Error::Io(e)))?;
+            let r = incoming
+                .accept_with(&dest, events, &stop)
+                .await
+                .map_err(TransferError::from)?;
+            Ok(TransferSummary {
+                files_ok: n(r.files_ok),
+                files_failed: n(r.files_failed),
+                bytes: b(r.bytes),
+                saved: r.placed.iter().map(|p| p.display().to_string()).collect(),
+                text: None,
+            })
+        },
+        teardown_stop,
+    )
     .await;
     finish(&sink, result);
 }
@@ -721,7 +770,7 @@ pub async fn decline_offer(offer: &Offer) -> Result<(), TransferError> {
 /// (`7-harbor-rocket`): any letter case, spaces or hyphens, invisible format
 /// characters dropped, and found inside a whole share message, as a
 /// long-press paste puts it in the field ([`totaldrop_proto::TransferCode::find`]).
-/// Returns `None` if there is no code or if the input exceeds 4 KiB, so the UI
+/// Returns `None` if there is no code or if the input exceeds 64 KiB, so the UI
 /// can say so before connecting.
 #[frb(sync)]
 pub fn normalize_code(input: String) -> Option<String> {
@@ -1107,8 +1156,20 @@ mod tests {
 
     #[test]
     fn normalize_code_rejects_oversized_input() {
+        let code = " 7-abandon-ability";
+        let at_limit = format!(
+            "{}{}",
+            "x".repeat(MAX_NORMALIZE_CODE_BYTES - code.len()),
+            code
+        );
+        assert_eq!(at_limit.len(), MAX_NORMALIZE_CODE_BYTES);
+        assert_eq!(
+            normalize_code(at_limit),
+            Some("7-abandon-ability".to_owned())
+        );
+
         let mut oversized = "x".repeat(MAX_NORMALIZE_CODE_BYTES);
-        oversized.push_str(" 7-abandon-ability");
+        oversized.push_str(code);
         assert_eq!(normalize_code(oversized), None);
     }
 
@@ -1129,16 +1190,66 @@ mod tests {
         assert_eq!(err.detail, "internal state lock failed");
     }
 
-    #[test]
-    fn await_teardown_detail_appends_without_changing_kind() {
+    #[tokio::test]
+    async fn await_teardown_detail_handles_clean_leftover_and_timeout() {
+        // (a) Clean outcome from a real `Stop` returns `None`.
+        let clean = Stop::new();
+        assert_eq!(await_teardown_detail(&clean).await, None);
+
+        // (b) Non-clean leftover outcome returns counts-only text (no paths).
+        let incomplete = await_teardown_detail_with(
+            std::time::Duration::from_millis(50),
+            || async {
+                totaldrop_core::CleanupOutcome {
+                    pending_parts: 2,
+                    pending_dirs: 1,
+                }
+            },
+            totaldrop_core::CleanupOutcome::default,
+        )
+        .await;
+        assert_eq!(
+            incomplete.as_deref(),
+            Some("cleanup incomplete: 2 partial file(s), 1 empty folder(s) pending")
+        );
         let err = append_detail(
             TransferError::from(totaldrop_core::Error::Stopped),
-            Some("cleanup incomplete: 1 partial file(s), 2 empty folder(s) pending".to_owned()),
+            incomplete,
         );
         assert_eq!(err.kind, ErrorKind::Stopped);
         assert!(
             err.detail
-                .contains("1 partial file(s), 2 empty folder(s) pending")
+                .contains("2 partial file(s), 1 empty folder(s) pending")
         );
+
+        // (c) Timeout branch reports pending counts after short grace.
+        let timed_out = await_teardown_detail_with(
+            std::time::Duration::from_millis(20),
+            std::future::pending,
+            || totaldrop_core::CleanupOutcome {
+                pending_parts: 1,
+                pending_dirs: 3,
+            },
+        )
+        .await;
+        assert_eq!(
+            timed_out.as_deref(),
+            Some("cleanup still finishing after 0s (1 partial file(s), 3 empty folder(s) pending)")
+        );
+    }
+
+    #[tokio::test]
+    async fn on_runtime_with_teardown_handles_inner_task_panic() {
+        let stop = Stop::new();
+        let err = on_runtime_with_teardown::<_, ()>(
+            async {
+                panic!("simulated task panic");
+            },
+            stop,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Other);
+        assert_eq!(err.detail, "internal task failed");
     }
 }

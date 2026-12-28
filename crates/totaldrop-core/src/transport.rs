@@ -532,23 +532,45 @@ const MAX_PENDING_CONNS: usize = 16;
 /// Maximum concurrently accepted connections awaiting the receiver's control stream.
 const MAX_AWAITING_STREAM: usize = 8;
 
+/// Maximum inbound QUIC handshakes progressing concurrently in [`accept_one`]
+/// so a stalled Initial packet cannot starve legitimate peers.
+const MAX_IN_FLIGHT_HANDSHAKES: usize = 8;
+
 /// The next incoming connection whose handshake completes; the pinned key
 /// check inside TLS turns away anyone else. With `relay_only`, a connection
 /// that did not come through the relay is closed too: in privacy mode this
 /// side announced no address, and a peer that dials one anyway must not get
 /// a direct path that confirms it.
 async fn accept_one(endpoint: &quinn::Endpoint, relay_only: bool) -> Result<quinn::Connection> {
+    let mut in_flight: tokio::task::JoinSet<Option<quinn::Connection>> =
+        tokio::task::JoinSet::new();
+    let mut accepting = true;
     loop {
-        let incoming = endpoint
-            .accept()
-            .await
-            .ok_or(Error::Connect(crate::error::msg::ENDPOINT_CLOSED.into()))?;
-        if relay_only && !crate::path::is_relay(incoming.remote_address()) {
-            incoming.refuse();
-            continue;
-        }
-        if let Ok(Ok(conn)) = tokio::time::timeout(HANDSHAKE, incoming).await {
-            return Ok(conn);
+        tokio::select! {
+            incoming = endpoint.accept(), if accepting => {
+                let Some(incoming) = incoming else {
+                    accepting = false;
+                    continue;
+                };
+                if (relay_only && !crate::path::is_relay(incoming.remote_address()))
+                    || in_flight.len() >= MAX_IN_FLIGHT_HANDSHAKES
+                {
+                    incoming.refuse();
+                    continue;
+                }
+                in_flight.spawn(async move {
+                    tokio::time::timeout(HANDSHAKE, incoming).await.ok()?.ok()
+                });
+            }
+            done = in_flight.join_next(), if !in_flight.is_empty() => {
+                if let Some(Ok(Some(conn))) = done {
+                    in_flight.abort_all();
+                    return Ok(conn);
+                }
+            }
+            else => {
+                return Err(Error::Connect(crate::error::msg::ENDPOINT_CLOSED.into()));
+            }
         }
     }
 }
@@ -686,6 +708,7 @@ pub async fn sender_connection(
             tokio::select! {
                 Some(conn) = rx.recv() => {
                     connected.store(true, std::sync::atomic::Ordering::SeqCst);
+                    open.retain(|c| c.close_reason().is_none());
                     if open.len() >= MAX_AWAITING_STREAM {
                         conn.close(0u32.into(), b"too many connections");
                         continue;
