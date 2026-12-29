@@ -359,10 +359,13 @@ jobs:
         working-directory: ui-m3-expressive/android
         run: ./gradlew --no-daemon :app:testDebugUnitTest
 
+  security-scans:
+    uses: ./.github/workflows/security-scans.yml
+
   gate:
     name: CI
     if: always()
-    needs: [rust-bridge, android-abi-targets, flutter-check, flutter-debug-arm64, deny, reuse, secrets]
+    needs: [rust-bridge, android-abi-targets, flutter-check, flutter-debug-arm64, deny, reuse, secrets, security-scans]
     runs-on: ubuntu-latest
     steps:
       - env:
