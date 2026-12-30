@@ -2172,12 +2172,17 @@ enum CopyNoClobberError {
     },
 }
 
-/// Whether `hard_link` failed because the filesystem disables hard links
-/// (Android 15+ MediaProvider FUSE returns `ENOSYS`/`Unsupported`; FAT32,
-/// exFAT, sdcardfs, and FUSE often return `EPERM` = errno 1, distinct from
-/// `EACCES` = errno 13).
+/// Whether `hard_link` failed because the filesystem or policy disables hard
+/// links (Android 15+ MediaProvider FUSE returns `ENOSYS`/`Unsupported`;
+/// FAT32, exFAT, sdcardfs, and FUSE often return `EPERM` = errno 1; and AOSP
+/// SELinux `app.te` omits `link` on `fuse`/`sdcard_type`/`media_rw_data_file`,
+/// returning `EACCES` = errno 13). If the directory itself is unwritable, the
+/// subsequent checked `rename` still fails with `PermissionDenied`.
 fn is_hard_link_unsupported(err: &std::io::Error) -> bool {
-    err.kind() == std::io::ErrorKind::Unsupported || (cfg!(unix) && err.raw_os_error() == Some(1))
+    matches!(
+        err.kind(),
+        std::io::ErrorKind::Unsupported | std::io::ErrorKind::PermissionDenied
+    ) || (cfg!(unix) && matches!(err.raw_os_error(), Some(1 | 13)))
 }
 
 /// Atomically copy `tmp` into a newly created `candidate` (`O_CREAT | O_EXCL`),
@@ -2285,14 +2290,16 @@ where
 /// exists, so a file that appears at the last moment is never overwritten; then
 /// the temporary name is removed.
 ///
-/// On `Unsupported` or Unix `EPERM` (`errno 1`), falls back to `rename` after
-/// `symlink_metadata`, preserving the inode (`pre_publish` xattrs/labels), 1x
-/// disk usage, and lock responsiveness. Without
+/// On `Unsupported` or Unix `EPERM`/`EACCES` (`errno 1` / `13`, including
+/// Android SELinux `app.te` `link()` denials on `fuse`/`sdcard_type`/
+/// `media_rw_data_file`), falls back to `rename` after `symlink_metadata`,
+/// preserving the inode (`pre_publish` xattrs/labels), 1x disk usage, and lock
+/// responsiveness. Without
 /// `rustix::fs::renameat_with(..., RenameFlags::NOREPLACE)` (tracked for
 /// upstream `totaldrop` so `unsafe_code = "forbid"` is preserved without
 /// adding new dependencies here), those filesystems retain a narrow
-/// check-then-rename window while `EACCES` (`errno 13`) and all other errors
-/// fail closed.
+/// check-then-rename window while genuinely unwritable destination directories
+/// and all other errors fail closed.
 ///
 /// On `CrossesDevices`, fails closed when `!allow_copy_fallback` (i.e. when a
 /// `pre_publish` hook is active, so an untagged new inode is never exposed);
@@ -6520,8 +6527,9 @@ mod tests {
             assert!(!base.join("swapped.txt").exists());
         }
 
-        // (d) On Unix, `EPERM` (errno 1) falls back via inode-preserving rename,
-        // while `EACCES` (errno 13) fails closed.
+        // (d) On Unix, both `EPERM` (errno 1) and `EACCES` (errno 13, returned by
+        // Android SELinux `app.te` for `link()` on shared storage) fall back via
+        // inode-preserving rename without clobbering existing files.
         #[cfg(unix)]
         {
             let existing_eperm = base.join("eperm.txt");
@@ -6546,23 +6554,84 @@ mod tests {
             assert_eq!(std::fs::read(&existing_eperm).unwrap(), b"keep-eperm");
             assert_eq!(std::fs::read(&placed_eperm).unwrap(), b"eperm-new");
 
+            let existing_eacces = base.join("eacces.txt");
             let tmp_eacces = base.join(".tmp-eacces");
+            std::fs::write(&existing_eacces, b"keep-eacces").unwrap();
             std::fs::write(&tmp_eacces, b"eacces-content").unwrap();
             let tmp_eacces_id = file_id(&std::fs::symlink_metadata(&tmp_eacces).unwrap());
-            let err = place_no_clobber_with(
+            let placed_eacces = place_no_clobber_with(
                 &tmp_eacces,
                 &base,
                 "eacces.txt",
                 Some(tmp_eacces_id),
-                true,
+                false,
                 |_, _| Err(std::io::Error::from_raw_os_error(13)),
             )
-            .unwrap_err();
-            assert!(
-                matches!(err.err, Error::Io(e) if e.kind() == std::io::ErrorKind::PermissionDenied)
+            .unwrap();
+            assert_eq!(placed_eacces, base.join("eacces (2).txt"));
+            assert_eq!(
+                file_id(&std::fs::symlink_metadata(&placed_eacces).unwrap()),
+                tmp_eacces_id
             );
-            assert!(!base.join("eacces.txt").exists());
-            assert!(tmp_eacces.exists());
+            assert_eq!(std::fs::read(&existing_eacces).unwrap(), b"keep-eacces");
+            assert_eq!(std::fs::read(&placed_eacces).unwrap(), b"eacces-content");
+            assert!(!tmp_eacces.exists());
+
+            // Fresh filename under `EACCES` places directly at `eacces-fresh.txt`.
+            let tmp_eacces_fresh = base.join(".tmp-eacces-fresh");
+            std::fs::write(&tmp_eacces_fresh, b"eacces-fresh").unwrap();
+            let tmp_eacces_fresh_id =
+                file_id(&std::fs::symlink_metadata(&tmp_eacces_fresh).unwrap());
+            let placed_eacces_fresh = place_no_clobber_with(
+                &tmp_eacces_fresh,
+                &base,
+                "eacces-fresh.txt",
+                Some(tmp_eacces_fresh_id),
+                false,
+                |_, _| Err(std::io::Error::from_raw_os_error(13)),
+            )
+            .unwrap();
+            assert_eq!(placed_eacces_fresh, base.join("eacces-fresh.txt"));
+            assert_eq!(
+                file_id(&std::fs::symlink_metadata(&placed_eacces_fresh).unwrap()),
+                tmp_eacces_fresh_id
+            );
+            assert_eq!(
+                std::fs::read(&placed_eacces_fresh).unwrap(),
+                b"eacces-fresh"
+            );
+            assert!(!tmp_eacces_fresh.exists());
+
+            // A genuinely unwritable destination directory still fails with `PermissionDenied`.
+            let is_root = std::process::Command::new("id")
+                .arg("-u")
+                .output()
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
+                .unwrap_or(false);
+            if !is_root {
+                use std::os::unix::fs::PermissionsExt;
+                let ro_dir = base.join("readonly");
+                std::fs::create_dir(&ro_dir).unwrap();
+                let tmp_ro = base.join(".tmp-ro");
+                std::fs::write(&tmp_ro, b"ro-data").unwrap();
+                let tmp_ro_id = file_id(&std::fs::symlink_metadata(&tmp_ro).unwrap());
+                std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+                let res = place_no_clobber_with(
+                    &tmp_ro,
+                    &ro_dir,
+                    "blocked.txt",
+                    Some(tmp_ro_id),
+                    true,
+                    |_, _| Err(std::io::Error::from_raw_os_error(13)),
+                );
+                let _ = std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755));
+                let err = res.unwrap_err();
+                assert!(
+                    matches!(err.err, Error::Io(e) if e.kind() == std::io::ErrorKind::PermissionDenied)
+                );
+                assert!(tmp_ro.exists());
+            }
         }
 
         // `Unsupported` skips a candidate created right before `rename`.

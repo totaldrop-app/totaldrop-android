@@ -532,7 +532,7 @@ const MAX_PENDING_CONNS: usize = 16;
 /// Maximum concurrently accepted connections awaiting the receiver's control stream.
 const MAX_AWAITING_STREAM: usize = 8;
 
-/// Maximum inbound QUIC handshakes progressing concurrently in [`accept_one`]
+/// Maximum inbound QUIC handshakes progressing concurrently in [`accept_next`]
 /// so a stalled Initial packet cannot starve legitimate peers.
 const MAX_IN_FLIGHT_HANDSHAKES: usize = 8;
 
@@ -541,15 +541,17 @@ const MAX_IN_FLIGHT_HANDSHAKES: usize = 8;
 /// that did not come through the relay is closed too: in privacy mode this
 /// side announced no address, and a peer that dials one anyway must not get
 /// a direct path that confirms it.
-async fn accept_one(endpoint: &quinn::Endpoint, relay_only: bool) -> Result<quinn::Connection> {
-    let mut in_flight: tokio::task::JoinSet<Option<quinn::Connection>> =
-        tokio::task::JoinSet::new();
-    let mut accepting = true;
+async fn accept_next(
+    endpoint: &quinn::Endpoint,
+    relay_only: bool,
+    in_flight: &mut tokio::task::JoinSet<Option<quinn::Connection>>,
+    accepting: &mut bool,
+) -> Result<quinn::Connection> {
     loop {
         tokio::select! {
-            incoming = endpoint.accept(), if accepting => {
+            incoming = endpoint.accept(), if *accepting => {
                 let Some(incoming) = incoming else {
-                    accepting = false;
+                    *accepting = false;
                     continue;
                 };
                 if (relay_only && !crate::path::is_relay(incoming.remote_address()))
@@ -564,7 +566,6 @@ async fn accept_one(endpoint: &quinn::Endpoint, relay_only: bool) -> Result<quin
             }
             done = in_flight.join_next(), if !in_flight.is_empty() => {
                 if let Some(Ok(Some(conn))) = done {
-                    in_flight.abort_all();
                     return Ok(conn);
                 }
             }
@@ -573,6 +574,14 @@ async fn accept_one(endpoint: &quinn::Endpoint, relay_only: bool) -> Result<quin
             }
         }
     }
+}
+
+async fn accept_one(endpoint: &quinn::Endpoint, relay_only: bool) -> Result<quinn::Connection> {
+    let mut in_flight = tokio::task::JoinSet::new();
+    let mut accepting = true;
+    let res = accept_next(endpoint, relay_only, &mut in_flight, &mut accepting).await;
+    in_flight.abort_all();
+    res
 }
 
 /// How long the side that normally waits holds back before it also dials,
@@ -673,7 +682,11 @@ pub async fn sender_connection(
         let (endpoint, tx) = (endpoint.clone(), tx.clone());
         let relay_only = receiver.relay_only;
         sources.spawn(async move {
-            while let Ok(conn) = accept_one(&endpoint, relay_only).await {
+            let mut in_flight = tokio::task::JoinSet::new();
+            let mut accepting = true;
+            while let Ok(conn) =
+                accept_next(&endpoint, relay_only, &mut in_flight, &mut accepting).await
+            {
                 if let Err(err) = tx.try_send(conn) {
                     let full = matches!(err, tokio::sync::mpsc::error::TrySendError::Full(_));
                     match err {
@@ -687,6 +700,7 @@ pub async fn sender_connection(
                     }
                 }
             }
+            in_flight.abort_all();
         });
     }
     if !receiver.is_empty() {
