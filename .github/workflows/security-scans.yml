@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 The TotalDrop Contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Trivy filesystem scan covering lockfiles (Rust, Flutter/Dart, and Android
+# Gradle once committed) and configuration misconfigurations alongside
+# cargo-deny and CodeQL (#38).
+name: Security scans
+
+on:
+  workflow_call:
+  schedule:
+    - cron: "17 5 * * 2"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: security-scans-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  trivy:
+    name: Trivy (dependencies & configs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan dependencies and configs with Trivy
+        run: |
+          docker run --rm --volume "$PWD:/src:ro" --workdir /src \
+            ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            fs --scanners misconfig,vuln --include-dev-deps --severity HIGH,CRITICAL --exit-code 1 \
+            --no-progress .

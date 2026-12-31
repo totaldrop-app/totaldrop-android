@@ -7,6 +7,10 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:totaldrop/data/background_access.dart';
 import 'package:totaldrop/data/settings_repository.dart';
 import 'package:totaldrop/l10n/app_localizations.dart';
@@ -18,6 +22,9 @@ import 'package:totaldrop/ui/settings/settings_view.dart';
 class _Rust implements RustLibApi {
   @override
   bool crateApiL10NHasDraftTranslation({required String tag}) => false;
+
+  @override
+  String crateApiTransferDefaultServer() => 'wss://rendezvous.totaldrop.app';
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -254,6 +261,18 @@ void main() {
 
       await tester.enterText(
         find.byType(TextField),
+        'wss://relay.example.org\t',
+      );
+      await tester.pump();
+      expect(saveButton().onPressed, isNotNull);
+
+      await tester.tap(find.text(l.settingsSave));
+      await tester.pump();
+      expect(find.text(l.settingsServerInvalid), findsOneWidget);
+      expect(settings.server, settings.defaultServer);
+
+      await tester.enterText(
+        find.byType(TextField),
         '  wss://relay.example.org  ',
       );
       await tester.pump();
@@ -274,4 +293,77 @@ void main() {
       expect(saveButton().onPressed, isNotNull);
     },
   );
+
+  test(
+    'SettingsRepository.isValidServer matches core rendezvous::check_url rules',
+    () {
+      for (final valid in [
+        'wss://rendezvous.totaldrop.app',
+        '  wss://relay.example.org  ',
+        'wss://example.com.',
+        'wss://example.com:8443/path',
+        'wss://example.com:65535',
+        'wss://127.0.0.1:8443',
+        'wss://[::1]:8443',
+        'wss://[2001:db8::1]/ws',
+        'wss://example.com/a%20b',
+        'wss://example.com?q=1',
+      ]) {
+        expect(SettingsRepository.isValidServer(valid), isTrue, reason: valid);
+      }
+
+      for (final invalid in [
+        '',
+        'ws://localhost:8080',
+        'https://example.com',
+        'WSS://example.com',
+        'wss://',
+        'wss:///path',
+        'wss://example.com:0443',
+        'wss://example.com:0',
+        'wss://example.com:65536',
+        'wss://example.com:',
+        'wss://example.com:abc',
+        'wss://example.com:443;foo',
+        'wss://example.com:80:443',
+        'wss://a..b',
+        'wss://example.com..',
+        'wss://example.com..:443',
+        'wss://.example.com',
+        'wss://.',
+        'wss://user@example.com',
+        'wss://user:pass@example.com',
+        'wss://example.com#frag',
+        'wss://ex ample.com',
+        'wss://example.com/\n',
+        'wss://example.com/\x00',
+        'wss://example.com/\x7f',
+        'wss://example.com/\u202e',
+        'wss://example.com/%ZZ',
+        'wss://[::1]foo',
+        'wss://[::1%25eth0]:8443',
+        'wss://[::1]:0443',
+        'wss://[::1',
+        'wss://[not-ipv6]:443/v0',
+      ]) {
+        expect(
+          SettingsRepository.isValidServer(invalid),
+          isFalse,
+          reason: invalid,
+        );
+      }
+    },
+  );
+
+  test('SettingsRepository.server falls back on invalid stored URL', () async {
+    final prev = SharedPreferencesAsyncPlatform.instance;
+    addTearDown(() => SharedPreferencesAsyncPlatform.instance = prev);
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.withData({
+          'rendezvous_server': 'wss://example.com:0443',
+        });
+    final repo = await SettingsRepository.load();
+    expect(repo.server, repo.defaultServer);
+    expect(repo.usesDefaultServer, isTrue);
+  });
 }

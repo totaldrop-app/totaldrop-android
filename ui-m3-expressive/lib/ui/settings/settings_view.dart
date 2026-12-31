@@ -42,13 +42,14 @@ class _SettingsViewState extends State<SettingsView> {
   }
 
   Future<void> _save() async {
-    final v = _server.text.trim();
-    if (!SettingsRepository.isValidServer(v)) {
+    final raw = _server.text;
+    if (!SettingsRepository.isValidServer(raw)) {
       setState(() => _invalid = true);
       return;
     }
+    final v = raw.trim();
     try {
-      await widget.settings.setServer(v);
+      await widget.settings.setServer(raw);
     } catch (_) {
       // Not saved: keep the setting in force.
       return;
