@@ -261,6 +261,18 @@ void main() {
 
       await tester.enterText(
         find.byType(TextField),
+        'wss://relay.example.org\t',
+      );
+      await tester.pump();
+      expect(saveButton().onPressed, isNotNull);
+
+      await tester.tap(find.text(l.settingsSave));
+      await tester.pump();
+      expect(find.text(l.settingsServerInvalid), findsOneWidget);
+      expect(settings.server, settings.defaultServer);
+
+      await tester.enterText(
+        find.byType(TextField),
         '  wss://relay.example.org  ',
       );
       await tester.pump();
